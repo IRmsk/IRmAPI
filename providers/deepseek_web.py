@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import json
 import random
 import uuid
 from collections.abc import Iterator
@@ -29,7 +30,7 @@ from gateway.response import (
     build_stop_chunk,
     finish_stream_sse,
 )
-from gateway.sse import iter_sse_events
+from gateway.sse import split_sse_events
 from providers.base import BaseProvider, ProviderError
 
 DEEPSEEK_WEB_BASE = "https://chat.deepseek.com"
@@ -40,6 +41,49 @@ _UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
 )
+
+
+_AUTH_HINT = (
+    "DeepSeek 判定未登录。网页版鉴权用 Authorization: Bearer <token>，不是 Cookie。"
+    "请登录 chat.deepseek.com → F12 → Network → 复制任意 /api/v0/ 请求的 Authorization 头，"
+    "填到 DEEPSEEK_TOKEN（或直接粘到 DEEPSEEK_COOKIE_1）。"
+)
+
+
+def _raise_if_business_error(body: str) -> dict[str, Any] | None:
+    """DeepSeek 用 HTTP 200 承载业务错误，这里把错误码翻成人话。
+
+    返回 None 表示看起来是正常的流式响应，交给调用方继续处理；
+    返回 dict 表示这其实是一个完整 JSON 响应体。
+    """
+    text = body.lstrip()
+    if not text.startswith("{"):
+        return None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    code = data.get("code")
+    if code in (None, 0, "0"):
+        return data
+    msg = str(data.get("msg") or data.get("message") or "")
+    toast = (data.get("toast") or {}).get("content") or ""
+    joined = f"{msg} {toast}"
+    if str(code) in ("40002", "40003") or "Missing Token" in joined or "INVALID_TOKEN" in joined:
+        raise ProviderError(f"{_AUTH_HINT}（上游原文：{msg} {toast}）".strip(), 401)
+    raise ProviderError(f"DeepSeek 网页版返回业务错误：{msg or joined} (code={code})", 502)
+
+
+def _raise_if_event_error(event: dict[str, Any]) -> None:
+    """流式事件里也可能夹带错误。"""
+    code = event.get("code")
+    if code not in (None, 0, "0"):
+        msg = str(event.get("msg") or event.get("message") or "")
+        if str(code) in ("40002", "40003"):
+            raise ProviderError(_AUTH_HINT, 401)
+        raise ProviderError(f"DeepSeek 流式返回错误：{msg} (code={code})", 502)
 
 
 class DeepSeekWebProvider(BaseProvider):
@@ -63,7 +107,21 @@ class DeepSeekWebProvider(BaseProvider):
         """返回凭据列表，每项 {cookie, token} 或 {api_key}。"""
         creds: list[dict[str, str]] = []
         for c in self.config.deepseek_cookies:
-            creds.append({"cookie": c, "token": self._extract_token(c)})
+            raw = c.strip()
+            # 允许直接把裸 token 粘进 Cookie 字段（很多人手上只有这个）
+            if "=" not in raw and len(raw) > 20:
+                creds.append({"cookie": "", "token": raw})
+                continue
+            token = self._extract_token(raw)
+            if not token:
+                raise ProviderError(
+                    "DeepSeek 网页版需要 token，但你填的 Cookie 里没有 token 字段。"
+                    "DeepSeek 的鉴权不走 Cookie：登录 chat.deepseek.com 后按 F12 → Network → "
+                    "任意 /api/v0/ 请求 → 复制请求头里 Authorization: Bearer 后面那串，"
+                    "填到 DEEPSEEK_TOKEN，或直接粘到 DEEPSEEK_COOKIE_1。",
+                    401,
+                )
+            creds.append({"cookie": raw, "token": token})
         if self.config.deepseek_token and not creds:
             creds.append({"cookie": "", "token": self.config.deepseek_token})
         if self.config.deepseek_api_key and not creds:
@@ -131,6 +189,15 @@ class DeepSeekWebProvider(BaseProvider):
                 502,
             )
 
+        # DeepSeek 网页版鉴权失败时也返回 HTTP 200，错误在响应体 code 里
+        if not stream or resp.headers.get("content-type", "").startswith("application/json"):
+            body = resp.text
+            checked = _raise_if_business_error(body)
+            if checked is not None:
+                if stream:
+                    return self._forward_json_as_stream(checked, model)
+                return self._forward_json_body(checked, model)
+
         if stream:
             return self._forward_stream(resp, model)
         return self._forward_non_stream(resp, model)
@@ -168,17 +235,18 @@ class DeepSeekWebProvider(BaseProvider):
         try:
             for raw in resp.iter_text():
                 buffer += raw
-                for event in iter_sse_events(buffer):
+                events, buffer = split_sse_events(buffer)
+                for event in events:
                     if event.get("_done"):
                         yield finish_stream_sse()
                         return
+                    _raise_if_event_error(event)
                     for choice in event.get("choices", []):
                         delta = choice.get("delta") or {}
                         if delta.get("content"):
                             yield build_content_chunk(chunk_id, model, delta["content"])
                         if choice.get("finish_reason"):
                             yield build_stop_chunk(chunk_id, choice["finish_reason"])
-                buffer = ""
         except ProviderError:
             raise
         except Exception as e:
@@ -187,7 +255,20 @@ class DeepSeekWebProvider(BaseProvider):
         yield finish_stream_sse()
 
     def _forward_non_stream(self, resp: httpx.Response, model: str) -> dict[str, Any]:
-        data = resp.json()
+        return self._forward_json_body(resp.json(), model)
+
+    def _forward_json_as_stream(self, data: dict[str, Any], model: str) -> Iterator[str]:
+        """上游直接回了整包 JSON（非 SSE）时，也要包装成合法的流式输出。"""
+        chunk_id = f"chatcmpl-{uuid.uuid4().hex}"
+        yield build_start_chunk(chunk_id, model)
+        result = self._forward_json_body(data, model)
+        text = ((result.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+        if text:
+            yield build_content_chunk(chunk_id, model, text)
+        yield build_stop_chunk(chunk_id)
+        yield finish_stream_sse()
+
+    def _forward_json_body(self, data: dict[str, Any], model: str) -> dict[str, Any]:
         choices = data.get("choices") or []
         content = ""
         if choices:

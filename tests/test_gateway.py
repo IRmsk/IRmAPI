@@ -460,3 +460,41 @@ def test_doubao_config_overrides_fingerprint(tmp_path, monkeypatch):
     assert q["device_id"] == "1234567890123456789"
     assert q["web_id"] == "9876543210987654321"
     assert q["fp"] == "real-fp"
+
+
+# ---------- DeepSeek 凭据与错误映射 ----------
+def test_deepseek_requires_token_not_cookie():
+    from providers.base import ProviderError
+    from providers.deepseek_web import DeepSeekWebProvider
+
+    cfg = make_config(deepseek_cookies=["smidV2=abc; ds_session_id=def"])
+    with pytest.raises(ProviderError) as e:
+        DeepSeekWebProvider(cfg)._credentials()
+    assert e.value.status_code == 401
+    assert "token" in str(e.value)
+
+
+def test_deepseek_accepts_bare_token_and_cookie_token():
+    from providers.deepseek_web import DeepSeekWebProvider
+
+    p = DeepSeekWebProvider(make_config(deepseek_cookies=["eyJhbGciOiJIUzI1NiJ9.abcdefghijklmno"]))
+    assert p._credentials() == [{"cookie": "", "token": "eyJhbGciOiJIUzI1NiJ9.abcdefghijklmno"}]
+
+    p2 = DeepSeekWebProvider(make_config(deepseek_cookies=["token=eyJabc;ds_session_id=x"]))
+    assert p2._credentials()[0]["token"] == "eyJabc"
+
+
+def test_deepseek_200_with_invalid_token_maps_to_401():
+    """DeepSeek 用 HTTP 200 承载鉴权失败，不能当成正常回答。"""
+    from providers.base import ProviderError
+    from providers.deepseek_web import _raise_if_business_error
+
+    body = ('{"code":40003,"msg":"INVALID_TOKEN","data":null,'
+            '"toast":{"content":"You have signed out of your account, please log in again."}}')
+    with pytest.raises(ProviderError) as e:
+        _raise_if_business_error(body)
+    assert e.value.status_code == 401
+    assert "Bearer" in str(e.value)
+
+    assert _raise_if_business_error('data: {"choices":[]}\n\n') is None
+    assert _raise_if_business_error('{"code":0,"data":{}}') == {"code": 0, "data": {}}
