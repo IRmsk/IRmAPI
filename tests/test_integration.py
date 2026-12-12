@@ -121,6 +121,21 @@ def _make_gateway_with(mock_url: str, **overrides) -> TestClient:
     return TestClient(create_app(Config(**kwargs)))
 
 
+def test_console_env_requires_console_key(mock_server_url, tmp_path, monkeypatch):
+    """设了 CONSOLE_KEY 时，写配置接口必须校验 X-Console-Key。"""
+    monkeypatch.setenv("IRMAPI_ENV_FILE", str(tmp_path / ".env"))
+    client = _make_gateway_with(mock_server_url, console_key="c-key")
+    body = {"key": "ARK_API_KEY", "value": "x"}
+    assert client.post("/api/env", json=body).status_code == 401
+    assert client.post("/api/env", json=body, headers={"X-Console-Key": "bad"}).status_code == 401
+
+
+def test_console_env_rejects_non_whitelisted_key(mock_server_url):
+    client = _make_gateway(mock_server_url)  # 未设 CONSOLE_KEY，本机访问放行
+    resp = client.post("/api/env", json={"key": "HOST", "value": "0.0.0.0"})
+    assert resp.status_code == 400
+
+
 def test_unknown_key_rejected(mock_server_url):
     """非授权码必须 401，网关不能当匿名转发。"""
     client = _make_gateway(mock_server_url)

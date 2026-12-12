@@ -9,6 +9,7 @@ from gateway.config import Config
 from gateway.response import build_error, build_final, build_stop_chunk
 from gateway.routing import RoutingError, resolve_provider_key
 from gateway.sse import iter_sse_events
+from gateway.envstore import ALLOWED_KEYS, set_env_value
 from gateway.limiter import ConcurrencyLimiter, RateLimiter
 from gateway.tokens import TokenPool, _AuthError
 
@@ -225,3 +226,27 @@ def test_build_stop_chunk():
     s = build_stop_chunk("c", "m")
     assert "chat.completion.chunk" in s
     assert "finish_reason" in s
+
+
+# ---------- envstore ----------
+def test_envstore_appends_and_replaces(tmp_path, monkeypatch):
+    env = tmp_path / ".env"
+    env.write_text("AUTHORIZATION=k\nARK_API_KEY=old\n", encoding="utf-8")
+    monkeypatch.setenv("IRMAPI_ENV_FILE", str(env))
+
+    set_env_value("ARK_API_KEY", "new")
+    set_env_value("DOUBAO_COOKIE_1", "sessionid=abc; ttwid=xyz")
+
+    lines = env.read_text(encoding="utf-8").splitlines()
+    assert "ARK_API_KEY=new" in lines
+    assert "ARK_API_KEY=old" not in lines
+    # 带空格和分号的值必须加引号，否则 dotenv 会截断
+    assert 'DOUBAO_COOKIE_1="sessionid=abc; ttwid=xyz"' in lines
+    assert oct(env.stat().st_mode)[-3:] == "600"
+
+
+def test_envstore_rejects_unknown_key(tmp_path, monkeypatch):
+    monkeypatch.setenv("IRMAPI_ENV_FILE", str(tmp_path / ".env"))
+    with pytest.raises(ValueError):
+        set_env_value("HOST", "0.0.0.0")
+    assert "HOST" not in ALLOWED_KEYS

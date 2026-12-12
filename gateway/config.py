@@ -9,11 +9,20 @@ from dotenv import load_dotenv
 
 # 优先加载项目根目录下的 .env；Android 上通过 IRMAPI_ENV_FILE 指向可写目录
 _ROOT = Path(__file__).resolve().parent.parent
-_env_file = os.environ.get("IRMAPI_ENV_FILE")
-if _env_file:
-    load_dotenv(_env_file)
-else:
-    load_dotenv(_ROOT / ".env")
+
+
+def env_file_path() -> Path:
+    """当前生效的 .env 路径（每次调用都重新读环境变量，便于测试与热重载）。"""
+    custom = os.environ.get("IRMAPI_ENV_FILE")
+    return Path(custom) if custom else _ROOT / ".env"
+
+
+def load_dotenv_file() -> None:
+    """把 .env 读进进程环境。override=True：新值必须覆盖旧值，否则改 Cookie 不生效。"""
+    load_dotenv(env_file_path(), override=True)
+
+
+load_dotenv_file()
 
 
 def _split_csv(value: str | None) -> list[str]:
@@ -130,6 +139,7 @@ class Config:
 
 
 def load_config() -> Config:
+    load_dotenv_file()  # 热重载：先重读 .env，再构造配置
     cfg = Config()
     # 扫描 DOUBAO_COOKIE_1..N（完整 Cookie，多账号轮询）
     cookies: list[str] = []

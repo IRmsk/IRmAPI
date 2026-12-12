@@ -285,8 +285,27 @@ input[type=range]{flex:1;accent-color:var(--primary)}
     <!-- 凭据 -->
     <section id="view-creds" class="hidden">
       <div class="card" style="margin-bottom:14px">
+        <h3>直接填写凭据</h3>
+        <div class="sub">粘贴进来点保存，自动写入 .env 并热生效，不用改文件、不用重启。手机上只需复制粘贴。</div>
+        <select id="env-key" style="width:100%;margin-top:14px;padding:10px;border-radius:10px;background:var(--panel2);border:1px solid var(--border);color:var(--text);font-size:13px">
+          <option value="DOUBAO_COOKIE_1">豆包 Cookie（完整串，含 sessionid / ttwid）</option>
+          <option value="DOUBAO_MS_TOKEN">豆包 msToken（报 400/403 风控时补）</option>
+          <option value="DEEPSEEK_COOKIE_1">DeepSeek Cookie</option>
+          <option value="QWEN_COOKIE_1">通义千问 Cookie</option>
+          <option value="ARK_API_KEY">火山方舟 API Key（官方）</option>
+          <option value="DEEPSEEK_API_KEY">DeepSeek 官方 Key</option>
+          <option value="QWEN_API_KEY">百炼 API Key（官方）</option>
+        </select>
+        <textarea id="env-val" rows="4" placeholder="把整串 Cookie / Key 粘到这里，不要加引号"
+          style="width:100%;margin-top:10px;padding:10px;border-radius:10px;background:var(--panel2);border:1px solid var(--border);color:var(--text);font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.5;resize:vertical"></textarea>
+        <div style="display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap">
+          <button class="btn primary" onclick="saveEnv()">保存并生效</button>
+          <span id="env-msg" style="font-size:12px;color:var(--muted)"></span>
+        </div>
+      </div>
+      <div class="card" style="margin-bottom:14px">
         <h3>凭据配置状态</h3>
-        <div class="sub">凭据在 .env 中配置，改完需重启服务。这里只显示掩码，不回显完整密钥。</div>
+        <div class="sub">下面只显示掩码，不回显完整密钥。</div>
       </div>
       <div id="creds-list"></div>
       <details>
@@ -415,7 +434,7 @@ print(r.choices[0].message.content)</pre><button class="copy" onclick="copyText(
           </div>
           <div class="card">
             <h3>认证两种模式</h3>
-            <div class="kv"><div class="k">直传凭据</div><div class="v">Authorization 直接填你的 Cookie / sessionid，网关用它调豆包</div></div>
+            <div class="kv"><div class="k">客户端直传</div><div class="v">默认关闭；需 ALLOW_CLIENT_CREDENTIALS=1 才能在 Authorization 里直接传 Cookie</div></div>
             <div class="kv"><div class="k">服务端账号池</div><div class="v">.env 设 AUTHORIZATION=你的授权码，客户端用授权码当 Key，网关自动从账号池轮询</div></div>
             <div class="kv"><div class="k">模型路由</div><div class="v">doubao-web / doubao-free → 网页版；doubao-*（配了 ARK key）→ 方舟；deepseek-* / kimi-* → 兼容上游；其它 → 默认网页版</div></div>
           </div>
@@ -540,6 +559,24 @@ async function loadCreds(){
       </div>
     </div>`).join('');
 }
+async function saveEnv(){
+  const key=$('#env-key').value;
+  const v=$('#env-val').value.trim();
+  const msg=$('#env-msg');
+  if(!v){ msg.textContent='先粘贴内容再保存'; msg.style.color='var(--red)'; return; }
+  msg.textContent='保存中…'; msg.style.color='var(--muted)';
+  try{
+    const r=await api('/api/env',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:key,value:v})});
+    const d=await r.json();
+    if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
+    msg.textContent='已保存并热生效'; msg.style.color='var(--green)';
+    $('#env-val').value='';
+    loadStatus(); loadCreds();
+  }catch(e){
+    msg.textContent='失败：'+e.message; msg.style.color='var(--red)';
+  }
+}
+
 async function loginChannel(method,label){
   if(window.pywebview&&window.pywebview.api&&window.pywebview.api[method]){
     try{

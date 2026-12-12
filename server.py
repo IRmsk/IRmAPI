@@ -12,11 +12,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import Body, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from gateway.config import Config, load_config
+from gateway.envstore import set_env_value
 from gateway.limiter import ConcurrencyLimiter, RateLimiter
 from gateway.models import ChatCompletionRequest
 from gateway.response import build_error, encode_sse, finish_stream_sse
@@ -255,6 +256,34 @@ async def api_playground(request: Request):
     if stream:
         return JSONResponse(status_code=500, content=build_error(500, "流式上游未返回流"))
     return JSONResponse(content=result)
+
+
+# ---------- 凭据写入（控制台表单，避免在手机上编辑 .env）----------
+@app.post("/api/env")
+def api_set_env(request: Request, payload: dict[str, Any] = Body(...)):
+    """把控制台表单里的凭据写进 .env 并热生效。只接受白名单内的键。"""
+    if not _console_allowed(request):
+        return JSONResponse(status_code=401, content={"error": "控制台口令错误"})
+
+    key = str(payload.get("key") or "").strip()
+    value = str(payload.get("value") or "").strip()
+    if not key:
+        return JSONResponse(status_code=400, content={"error": "缺少 key"})
+
+    try:
+        set_env_value(key, value)
+        # 填了网页版 Cookie 就顺手打开反代开关，省得再去找 ALLOW_WEB_PROVIDERS
+        if value and key.endswith("_COOKIE_1"):
+            set_env_value("ALLOW_WEB_PROVIDERS", "1")
+        _install_config(load_config())
+    except ValueError as e:
+        return JSONResponse(status_code=400, content={"error": str(e)})
+    except Exception:
+        log.exception("写入 .env 失败: %s", key)
+        return JSONResponse(status_code=500, content={"error": "写入 .env 失败，请查看服务日志"})
+
+    log.info("控制台更新配置项: %s", key)
+    return {"ok": True, "key": key, "message": "已写入 .env 并热生效"}
 
 
 # ---------- 重载配置（桌面版内置登录写入 .env 后免重启生效）----------
