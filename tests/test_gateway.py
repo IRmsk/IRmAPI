@@ -9,6 +9,7 @@ from gateway.config import Config
 from gateway.response import build_error, build_final, build_stop_chunk
 from gateway.routing import RoutingError, resolve_provider_key
 from gateway.sse import iter_sse_events
+from gateway.sse import split_sse_events
 from gateway.envstore import ALLOWED_KEYS, normalize_cookie, set_env_value
 from gateway.limiter import ConcurrencyLimiter, RateLimiter
 from gateway.tokens import TokenPool, _AuthError
@@ -266,3 +267,31 @@ def test_normalize_cookie_json_and_header():
     assert normalize_cookie('[{"name":"a","value":"1"},{"name":"b","value":"2"}]') == "a=1; b=2"
     assert normalize_cookie("sessionid=abc; ttwid=def") == "sessionid=abc; ttwid=def"
     assert normalize_cookie('"sessionid=abc"') == "sessionid=abc"
+
+
+def test_split_sse_events_keeps_partial_tail():
+    buf = 'data: {"event_type":2001}\n\ndata: {"event_type":20'
+    events, rest = split_sse_events(buf)
+    assert events == [{"event_type": 2001}]
+    assert rest == 'data: {"event_type":20'
+
+
+def test_split_sse_events_accepts_one_json_per_line():
+    events, rest = split_sse_events('{"event_type":2001,"a":1}\n{"event_type":2002,"b"')
+    assert events == [{"event_type": 2001, "a": 1}]
+    assert rest == '{"event_type":2002,"b"'
+
+
+def test_extract_delta_shapes():
+    from providers.doubao_web import DoubaoWebProvider as P
+
+    inner = json.dumps({"text": "你好"})
+    ev = {"event_type": 2001, "event_data": json.dumps({"message": {"content": inner}})}
+    assert P._extract_delta(ev) == "你好"
+
+    blocks = {"event_type": 2001, "event_data": json.dumps(
+        {"message": {"content": [{"block_type": 1, "content": {"text": "块"}}]}})}
+    assert P._extract_delta(blocks) == "块"
+
+    plain = {"event_type": 2001, "event_data": json.dumps({"message": {"content": "纯文本"}})}
+    assert P._extract_delta(plain) == "纯文本"

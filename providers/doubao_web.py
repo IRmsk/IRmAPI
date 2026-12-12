@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import random
 import string
 import time
@@ -32,7 +33,7 @@ from gateway.response import (
     build_stop_chunk,
     finish_stream_sse,
 )
-from gateway.sse import iter_sse_events
+from gateway.sse import split_sse_events
 from providers.base import BaseProvider, ProviderError
 
 log = logging.getLogger("irmapi.doubao_web")
@@ -241,6 +242,25 @@ class DoubaoWebProvider(BaseProvider):
             timeout=timeout,
         )
 
+    # ---------- 原始响应抓取（排查解析问题用）----------
+    _debug_bytes = 0
+    _DEBUG_LIMIT = 40000
+
+    def _debug_dump(self, text: str) -> None:
+        """IRMAPI_DEBUG_UPSTREAM=1 时把上游原始响应落到文件，便于对照真实格式。"""
+        if os.environ.get("IRMAPI_DEBUG_UPSTREAM") not in ("1", "true", "True"):
+            return
+        if self._debug_bytes >= self._DEBUG_LIMIT:
+            return
+        chunk = text[: self._DEBUG_LIMIT - self._debug_bytes]
+        self._debug_bytes += len(chunk)
+        path = os.environ.get("IRMAPI_DEBUG_FILE", ".debug_upstream.log")
+        try:
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(chunk)
+        except OSError:
+            log.debug("写调试文件失败", exc_info=True)
+
     # ---------- 响应解析（豆包自定义 SSE）----------
     @staticmethod
     def _parse_event_data(data: dict[str, Any]) -> dict[str, Any]:
@@ -254,24 +274,64 @@ class DoubaoWebProvider(BaseProvider):
         return ed if isinstance(ed, dict) else {}
 
     @staticmethod
-    def _extract_delta(data: dict[str, Any]) -> str:
-        """从 event_type=2001 的 data 中取出文本增量。
+    def _text_from(obj: Any, depth: int = 0) -> str:
+        """从 message/content 的各种嵌套形态里挖出文本。
 
-        真实结构：data.event_data(JSON字符串) -> {message:{content:"JSON"}} -> {text}
+        见过/兼容的形态：
+          "{\"text\":\"...\"}"                       -> content 是 JSON 字符串
+          {"text": "..."} / {"content": "..."}      -> content 是对象
+          [{"block_type":1,"content":{"text":".."}}] -> content 是块数组
         """
-        try:
-            event_data = DoubaoWebProvider._parse_event_data(data)
-            message = event_data.get("message") or {}
-            content = message.get("content") or ""
+        if depth > 4 or obj is None:
+            return ""
+        if isinstance(obj, str):
+            return obj
+        if isinstance(obj, dict):
+            for key in ("text", "content", "block_content", "content_block"):
+                if key in obj:
+                    got = DoubaoWebProvider._text_from(obj[key], depth + 1)
+                    if got:
+                        return got
+            return ""
+        if isinstance(obj, list):
+            parts = [DoubaoWebProvider._text_from(it, depth + 1) for it in obj]
+            return "".join(p for p in parts if p)
+        return ""
+
+    @staticmethod
+    def _extract_delta(data: dict[str, Any]) -> str:
+        """取出 event_type=2001 事件里的文本增量。"""
+        ed = DoubaoWebProvider._parse_event_data(data)
+        if not ed:
+            # 有些事件把业务数据直接摊平在顶层
+            ed = {k: v for k, v in data.items() if k != "event_data"}
+
+        message = ed.get("message") if isinstance(ed, dict) else None
+
+        # 正常路径：message.content
+        if isinstance(message, dict) and "content" in message:
+            content = message["content"]
             if isinstance(content, str):
-                obj = json.loads(content)
-                if isinstance(obj, dict):
-                    return str(obj.get("text", obj.get("content", "")) or "")
-                return str(obj)
-            if isinstance(content, dict):
-                return str(content.get("text", content.get("content", "")) or "")
-        except (json.JSONDecodeError, AttributeError):
-            pass
+                try:
+                    parsed = json.loads(content)
+                except json.JSONDecodeError:
+                    return content          # 纯文本，直接用
+                got = DoubaoWebProvider._text_from(parsed)
+                if got:
+                    return got
+            else:
+                got = DoubaoWebProvider._text_from(content)
+                if got:
+                    return got
+
+        # 兜底：message 或 event_data 里直接有 text/content
+        for holder in (message, ed):
+            if isinstance(holder, dict):
+                got = DoubaoWebProvider._text_from(
+                    {k: v for k, v in holder.items() if k != "content_type"}
+                )
+                if got:
+                    return got
         return ""
 
     @staticmethod
@@ -361,30 +421,43 @@ class DoubaoWebProvider(BaseProvider):
         yield build_start_chunk(chunk_id, "doubao-web")
         conversation_id = ""
         text_done = False
+        text_len = 0
         buffer = ""
+        seen_types: list[Any] = []
         try:
             for raw in resp.iter_text():
+                self._debug_dump(raw)
                 buffer += raw
-                for event in iter_sse_events(buffer):
+                events, buffer = split_sse_events(buffer)
+                for event in events:
                     if event.get("_done"):
                         continue
                     self._raise_if_error(event)
                     et = event.get("event_type")
+                    if et not in seen_types:
+                        seen_types.append(et)
                     if et in (2002, "2002") and not conversation_id:
                         conversation_id = self._extract_conversation_id(event)
                     elif et in (2001, "2001"):
                         delta = self._extract_delta(event)
                         if delta:
+                            text_len += len(delta)
                             yield build_content_chunk(chunk_id, "doubao-web", delta)
                     elif et in (2003, "2003"):
                         if not text_done:
                             text_done = True
                             yield build_stop_chunk(chunk_id, "doubao-web")
-                buffer = ""
         except ProviderError:
             raise
         except Exception as e:
             raise ProviderError(f"解析豆包响应流失败: {e}", 502)
+
+        if text_len == 0:
+            log.warning(
+                "上游返回 200 但没解析出任何文本，event_type 序列=%s，剩余缓冲=%r。"
+                "可设 IRMAPI_DEBUG_UPSTREAM=1 抓原始响应。",
+                seen_types, buffer[:400],
+            )
 
         if not text_done:
             yield build_stop_chunk(chunk_id, "doubao-web")
@@ -398,8 +471,10 @@ class DoubaoWebProvider(BaseProvider):
         conversation_id = ""
         buffer = ""
         for raw in resp.iter_text():
+            self._debug_dump(raw)
             buffer += raw
-            for event in iter_sse_events(buffer):
+            events, buffer = split_sse_events(buffer)
+            for event in events:
                 self._raise_if_error(event)
                 et = event.get("event_type")
                 if et in (2002, "2002") and not conversation_id:
@@ -408,7 +483,6 @@ class DoubaoWebProvider(BaseProvider):
                     delta = self._extract_delta(event)
                     if delta:
                         full.append(delta)
-            buffer = ""
         content = "".join(full).rstrip("\n")
         result = build_final(f"chatcmpl-{uuid.uuid4().hex}", "doubao-web", content)
 
