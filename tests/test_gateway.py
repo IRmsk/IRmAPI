@@ -295,3 +295,22 @@ def test_extract_delta_shapes():
 
     plain = {"event_type": 2001, "event_data": json.dumps({"message": {"content": "纯文本"}})}
     assert P._extract_delta(plain) == "纯文本"
+
+
+def test_doubao_rate_limit_error_is_mapped():
+    import json as _json
+    import pytest
+    from providers.doubao_web import DoubaoWebProvider as P
+
+    ev = {
+        "event_data": _json.dumps({
+            "code": 710022002, "message": "block",
+            "error_detail": {"code": 710022002, "message": "当前服务访问频繁，请稍后重试"},
+        }),
+        "event_type": 2005,
+    }
+    p = P.__new__(P)
+    with pytest.raises(Exception) as e:
+        p._raise_if_error(ev)
+    assert getattr(e.value, "status_code", None) == 429
+    assert "限流" in str(e.value)

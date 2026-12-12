@@ -40,6 +40,10 @@ log = logging.getLogger("irmapi.doubao_web")
 
 # ---- 豆包网页版后端常量（改版时主要改这里）----
 DOUBAO_BASE = "https://www.doubao.com"
+
+# 触发 710022002 后的冷却时长（秒）：期间不再打上游，避免把封禁时间越拖越长
+BLOCK_COOLDOWN = 180.0
+_blocked_until = 0.0
 CHAT_ENDPOINT = "/samantha/chat/completion"
 DELETE_ENDPOINT = "/samantha/thread/delete"
 
@@ -344,6 +348,24 @@ class DoubaoWebProvider(BaseProvider):
     def _raise_if_error(self, data: dict[str, Any]) -> None:
         code = data.get("code")
         msg = data.get("message") or data.get("msg") or ""
+
+        # 豆包把业务错误塞在 event_data 里（event_type=2005）
+        ed = self._parse_event_data(data)
+        if isinstance(ed, dict):
+            detail = ed.get("error_detail") or {}
+            biz_code = str(detail.get("code") or ed.get("code") or "")
+            biz_msg = str(detail.get("message") or ed.get("message") or "")
+            if biz_code == "710022002" or "访问频繁" in biz_msg:
+                global _blocked_until
+                _blocked_until = time.time() + BLOCK_COOLDOWN
+                raise ProviderError(
+                    f"豆包限流（710022002）：{biz_msg or '当前服务访问频繁'}。"
+                    f"这是账号维度触发的，请求本身没问题 —— 等 {int(BLOCK_COOLDOWN/60)} 分钟以上再试，"
+                    f"期间别反复点，越点封得越久。",
+                    429,
+                )
+            if biz_code and biz_code not in ("0",):
+                raise ProviderError(f"{biz_msg or '豆包业务报错'} (code={biz_code})", 502)
         # 豆包网关把业务错误放在 SSE 里返回（如 gateway-error）
         if "user invalid" in str(msg) or "710012000" in str(msg) or "Invalid User" in str(msg):
             raise ProviderError(
@@ -364,6 +386,14 @@ class DoubaoWebProvider(BaseProvider):
         credential: str = "",
         **kwargs: Any,
     ) -> Iterator[str] | dict[str, Any]:
+        if time.time() < _blocked_until:
+            wait = int(_blocked_until - time.time())
+            raise ProviderError(
+                f"豆包限流冷却中，还需等 {wait} 秒。请求会被豆包直接拒绝（710022002），"
+                f"不用反复重试。",
+                429,
+            )
+
         text = self._prepare_text(messages)
 
         # 凭据选择：
