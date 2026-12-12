@@ -1,4 +1,6 @@
-"""IRmAPI：一个类似 Chat2API、内置豆包的多通道 OpenAI 兼容网关。
+"""IRmAPI：多通道 OpenAI 兼容大模型网关。
+
+内置豆包（网页版 / 火山方舟），并支持 DeepSeek、通义千问与任意 OpenAI 兼容上游。
 
 入口文件：python app.py
 控制台：http://<host>:<port>/console
@@ -12,8 +14,10 @@ from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from starlette.concurrency import run_in_threadpool
 
 from gateway.config import Config, load_config
+from gateway.limiter import ConcurrencyLimiter, RateLimiter
 from gateway.models import ChatCompletionRequest
 from gateway.response import build_error, encode_sse, finish_stream_sse
 from gateway.routing import RoutingError, resolve_provider_key
@@ -25,11 +29,25 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(me
 log = logging.getLogger("irmapi")
 
 # 全局单例（测试时可注入）
-_app_state: dict[str, Any] = {"config": None, "registry": None, "tokens": None}
-_config: Config = load_config()
-_app_state["config"] = _config
-_app_state["registry"] = ProviderRegistry(_config)
-_app_state["tokens"] = TokenPool(_config)
+_app_state: dict[str, Any] = {
+    "config": None,
+    "registry": None,
+    "tokens": None,
+    "limiter": None,
+    "gate": None,
+}
+
+
+def _install_config(config: Config) -> None:
+    """把配置装进全局状态，并重建依赖它的组件（令牌池 / 限流器 / 并发闸门）。"""
+    _app_state["config"] = config
+    _app_state["registry"] = ProviderRegistry(config)
+    _app_state["tokens"] = TokenPool(config)
+    _app_state["limiter"] = RateLimiter(config.rate_limit_rpm)
+    _app_state["gate"] = ConcurrencyLimiter(config.max_concurrent)
+
+
+_install_config(load_config())
 
 app = FastAPI(title="IRmAPI", version="1.3.0", docs_url=None, redoc_url=None)
 
@@ -59,7 +77,7 @@ def _console_allowed(request: Request) -> bool:
 def index():
     return {
         "name": "IRmAPI",
-        "desc": "类似 Chat2API 的多通道 OpenAI 兼容网关，内置豆包（网页版免Key + 火山方舟官方）",
+        "desc": "多通道 OpenAI 兼容大模型网关（豆包 / DeepSeek / 通义千问 / 任意兼容上游）",
         "console": "/console",
         "endpoints": ["/v1/models", "/v1/chat/completions", "/ping", "/api/status"],
     }
@@ -149,11 +167,33 @@ def api_status(request: Request):
 
 
 # ---------- 调试代理（控制台 Playground，走服务端凭据）----------
+_END = object()
+
+
+def _next_chunk(iterator: Any) -> Any:
+    """从同步迭代器取下一个元素，结束时返回 _END（避免 StopIteration 穿透线程池）。"""
+    try:
+        return next(iterator)
+    except StopIteration:
+        return _END
+
+
 @app.post("/api/playground")
 async def api_playground(request: Request):
     if not _console_allowed(request):
         return JSONResponse(status_code=401, content={"error": "控制台口令错误"})
     state = _get_state()
+
+    # 控制台同样限流与并发保护，避免调试面板把上游打爆
+    client_ip = request.client.host if request.client else "unknown"
+    allowed, wait = state["limiter"].allow(f"{client_ip}:console")
+    if not allowed:
+        return JSONResponse(
+            status_code=429,
+            headers={"Retry-After": str(wait)},
+            content=build_error(429, f"请求过于频繁，请 {wait} 秒后重试", "rate_limit_error"),
+        )
+
     try:
         body = await request.json()
     except Exception:
@@ -170,14 +210,24 @@ async def api_playground(request: Request):
         return JSONResponse(status_code=400, content=build_error(400, str(e)))
     provider = state["registry"].get(provider_key)
 
+    gate = state["gate"]
+    if not gate.acquire(timeout=10.0):
+        return JSONResponse(
+            status_code=429,
+            headers={"Retry-After": "5"},
+            content=build_error(429, "上游并发已满，请稍后重试", "rate_limit_error"),
+        )
+
     kwargs: dict[str, Any] = {
         "temperature": temperature,
         "credential_mode": "server",
         "credential": "",
     }
     try:
-        result = provider.chat(messages, model, stream=stream, **kwargs)
+        # provider.chat 是同步阻塞调用，放进线程池，别卡住事件循环
+        result = await run_in_threadpool(provider.chat, messages, model, stream=stream, **kwargs)
     except Exception as e:
+        gate.release()
         log.exception("playground provider 调用失败")
         code = getattr(e, "status_code", 502)
         return JSONResponse(status_code=code, content=build_error(code, str(e)))
@@ -185,17 +235,23 @@ async def api_playground(request: Request):
     if stream and (hasattr(result, "__next__") or hasattr(result, "__iter__")):
         stats = get_stats()
 
-        def gen():
+        async def gen():
             try:
-                for chunk in result:
+                while True:
+                    chunk = await run_in_threadpool(_next_chunk, result)
+                    if chunk is _END:
+                        break
                     yield chunk
                 stats.record(True)
             except Exception as e:
                 stats.record(False, str(e))
                 yield encode_sse(build_error(500, f"流式输出中断: {e}"))
                 yield finish_stream_sse()
+            finally:
+                gate.release()
 
         return StreamingResponse(gen(), media_type="text/event-stream")
+    gate.release()
     if stream:
         return JSONResponse(status_code=500, content=build_error(500, "流式上游未返回流"))
     return JSONResponse(content=result)
@@ -207,10 +263,7 @@ def api_reload(request: Request):
     if not _console_allowed(request):
         return JSONResponse(status_code=401, content={"error": "控制台口令错误"})
     try:
-        cfg = load_config()
-        _app_state["config"] = cfg
-        _app_state["registry"] = ProviderRegistry(cfg)
-        _app_state["tokens"] = TokenPool(cfg)
+        _install_config(load_config())
         return {"ok": True, "message": "配置已重载"}
     except Exception as e:
         log.exception("配置重载失败")
@@ -240,7 +293,18 @@ def chat_completions(req: ChatCompletionRequest, request: Request):
         get_stats().record(False, str(e))
         return JSONResponse(status_code=401, content=build_error(401, str(e), "invalid_request_error"))
 
-    # 2. 路由 provider
+    # 2. 限流：按调用方 IP + 凭据模式计数，单个客户端不能拖垮整个账号池
+    client_ip = request.client.host if request.client else "unknown"
+    allowed, wait = state["limiter"].allow(f"{client_ip}:{auth.mode}")
+    if not allowed:
+        get_stats().record(False, "触发限流")
+        return JSONResponse(
+            status_code=429,
+            headers={"Retry-After": str(wait)},
+            content=build_error(429, f"请求过于频繁，请 {wait} 秒后重试", "rate_limit_error"),
+        )
+
+    # 3. 路由 provider
     try:
         provider_key = resolve_provider_key(req.model, state["config"])
     except RoutingError as e:
@@ -249,10 +313,19 @@ def chat_completions(req: ChatCompletionRequest, request: Request):
 
     provider = state["registry"].get(provider_key)
 
-    # 3. 转成 provider 需要的消息字典
+    # 4. 转成 provider 需要的消息字典
     messages = [m.model_dump(exclude_none=True) for m in req.messages]
 
-    # 4. 调用上游
+    # 5. 并发闸门 + 调用上游（流式请求要占到流结束才释放）
+    gate = state["gate"]
+    if not gate.acquire(timeout=10.0):
+        get_stats().record(False, "上游并发已满")
+        return JSONResponse(
+            status_code=429,
+            headers={"Retry-After": "5"},
+            content=build_error(429, "上游并发已满，请稍后重试", "rate_limit_error"),
+        )
+
     kwargs = {
         "temperature": req.temperature,
         "top_p": req.top_p,
@@ -265,12 +338,13 @@ def chat_completions(req: ChatCompletionRequest, request: Request):
     try:
         result = provider.chat(messages, req.model, stream=req.stream, **kwargs)
     except Exception as e:
+        gate.release()
         log.exception("provider %s 调用失败", provider_key)
         code = getattr(e, "status_code", 502)
         get_stats().record(False, str(e))
         return JSONResponse(status_code=code, content=build_error(code, str(e)))
 
-    # 5. 返回
+    # 6. 返回
     if req.stream:
         if hasattr(result, "__next__") or hasattr(result, "__iter__"):
             stats = get_stats()
@@ -284,20 +358,22 @@ def chat_completions(req: ChatCompletionRequest, request: Request):
                     stats.record(False, str(e))
                     yield encode_sse(build_error(500, f"流式输出中断: {e}"))
                     yield finish_stream_sse()
+                finally:
+                    gate.release()
 
             return StreamingResponse(gen(), media_type="text/event-stream")
+        gate.release()
         return JSONResponse(status_code=500, content=build_error(500, "流式上游未返回流"))
 
+    gate.release()
     get_stats().record(True)
     return JSONResponse(content=result)
 
 
 def create_app(config: Config | None = None) -> FastAPI:
-    """测试/可编程入口：传入自定义配置。"""
+    """测试/可编程入口：传入自定义配置（会重建令牌池与限流器）。"""
     if config is not None:
-        _app_state["config"] = config
-        _app_state["registry"] = ProviderRegistry(config)
-        _app_state["tokens"] = TokenPool(config)
+        _install_config(config)
     return app
 
 
@@ -323,6 +399,12 @@ def main() -> None:
     ]
     log.info("IRmAPI 启动，可用通道: %s", enabled or ["无（请先在 .env 配置凭据）"])
     log.info("控制台: http://%s:%s/console", cfg.host, cfg.port)
+    log.info(
+        "安全策略: 鉴权=仅授权码%s | 限流=%s | 上游并发=%s",
+        " + 允许客户端直传凭据" if cfg.allow_client_credentials else "",
+        f"{cfg.rate_limit_rpm}/分钟/客户端" if cfg.rate_limit_rpm > 0 else "关闭",
+        cfg.max_concurrent if cfg.max_concurrent > 0 else "不限制",
+    )
     uvicorn.run(app, host=cfg.host, port=cfg.port, log_level="info")
 
 

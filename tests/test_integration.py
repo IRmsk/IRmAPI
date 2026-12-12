@@ -110,6 +110,39 @@ def _make_gateway(mock_url: str) -> TestClient:
     return TestClient(create_app(cfg))
 
 
+def _make_gateway_with(mock_url: str, **overrides) -> TestClient:
+    kwargs = dict(
+        host="127.0.0.1", port=5005, authorization=["srv-key"],
+        doubao_cookies=[], doubao_session_ids=[],
+        ark_api_key="",
+        compat_base_url=f"{mock_url}/v1", compat_api_key="k", compat_model="mock",
+    )
+    kwargs.update(overrides)
+    return TestClient(create_app(Config(**kwargs)))
+
+
+def test_unknown_key_rejected(mock_server_url):
+    """非授权码必须 401，网关不能当匿名转发。"""
+    client = _make_gateway(mock_server_url)
+    resp = client.post(
+        "/v1/chat/completions",
+        headers={"Authorization": "Bearer wrong-key"},
+        json={"model": "compat-mock", "messages": [{"role": "user", "content": "hi"}]},
+    )
+    assert resp.status_code == 401
+
+
+def test_rate_limit_returns_429(mock_server_url):
+    """超过 RATE_LIMIT_RPM 后应返回 429。"""
+    client = _make_gateway_with(mock_server_url, rate_limit_rpm=1)
+    payload = {"model": "compat-mock", "messages": [{"role": "user", "content": "hi"}]}
+    headers = {"Authorization": "Bearer srv-key"}
+    assert client.post("/v1/chat/completions", headers=headers, json=payload).status_code == 200
+    resp = client.post("/v1/chat/completions", headers=headers, json=payload)
+    assert resp.status_code == 429
+    assert resp.headers.get("Retry-After")
+
+
 def test_compat_non_stream(mock_server_url):
     client = _make_gateway(mock_server_url)
     resp = client.post(

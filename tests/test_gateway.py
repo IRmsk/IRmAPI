@@ -9,6 +9,7 @@ from gateway.config import Config
 from gateway.response import build_error, build_final, build_stop_chunk
 from gateway.routing import RoutingError, resolve_provider_key
 from gateway.sse import iter_sse_events
+from gateway.limiter import ConcurrencyLimiter, RateLimiter
 from gateway.tokens import TokenPool, _AuthError
 
 
@@ -27,6 +28,7 @@ def make_config(**overrides) -> Config:
         qwen_api_key="",
         qwen_cookies=[],
         qwen_web_base="https://qianwen.biz.aliyun.com",
+        allow_client_credentials=False,
     )
     base.update(overrides)
     return Config(
@@ -44,6 +46,7 @@ def make_config(**overrides) -> Config:
         qwen_api_key=base["qwen_api_key"],
         qwen_cookies=base["qwen_cookies"],
         qwen_web_base=base["qwen_web_base"],
+        allow_client_credentials=base["allow_client_credentials"],
     )
 
 
@@ -56,8 +59,16 @@ def test_token_pool_uses_server_credentials_when_matching_auth_key():
     assert info.credential == "srv-key"
 
 
-def test_token_pool_uses_client_token_directly():
+def test_token_pool_rejects_unknown_key_by_default():
+    """默认严格模式：非授权码一律拒绝，不能当匿名转发。"""
     cfg = make_config()
+    pool = TokenPool(cfg)
+    with pytest.raises(_AuthError):
+        pool.resolve("Bearer my-sessionid")
+
+
+def test_token_pool_uses_client_token_when_allowed():
+    cfg = make_config(allow_client_credentials=True)
     pool = TokenPool(cfg)
     info = pool.resolve("Bearer my-sessionid")
     assert info.mode == "client"
@@ -65,11 +76,34 @@ def test_token_pool_uses_client_token_directly():
 
 
 def test_token_pool_picks_random_from_comma_list():
-    cfg = make_config()
+    cfg = make_config(allow_client_credentials=True)
     pool = TokenPool(cfg)
     info = pool.resolve("Bearer a,b,c")
     assert info.mode == "client"
     assert info.credential in ("a", "b", "c")
+
+
+def test_rate_limiter_blocks_after_quota():
+    limiter = RateLimiter(rpm=2)
+    assert limiter.allow("1.2.3.4:server")[0] is True
+    assert limiter.allow("1.2.3.4:server")[0] is True
+    ok, wait = limiter.allow("1.2.3.4:server")
+    assert ok is False and wait >= 1
+
+
+def test_rate_limiter_disabled_when_zero():
+    limiter = RateLimiter(rpm=0)
+    for _ in range(100):
+        assert limiter.allow("k")[0] is True
+
+
+def test_concurrency_limiter_blocks_when_full():
+    gate = ConcurrencyLimiter(limit=1)
+    assert gate.acquire(timeout=0.1) is True
+    assert gate.acquire(timeout=0.1) is False
+    gate.release()
+    assert gate.acquire(timeout=0.1) is True
+    gate.release()
 
 
 def test_token_pool_raises_without_auth():

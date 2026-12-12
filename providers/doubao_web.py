@@ -1,19 +1,20 @@
 """豆包网页版（www.doubao.com）逆向 Provider —— 忠实于真实浏览器抓包。
 
-原理（与 Chat2API 用 ChatGPT accessToken 同理）：
+原理：
   1) 登录豆包网页版，从浏览器里拿到【完整 Cookie】（含 sessionid / ttwid / 设备验证 cookie）。
   2) 用该 Cookie + 浏览器指纹（device_id/web_id/msToken/a_bogus）构造请求，
      打到豆包网页版后端 /samantha/chat/completion。
   3) 把返回的自定义 SSE 流（event_type 2001/2002/2003）转成 OpenAI 格式。
 
 签名说明（重要）：
-  - 纯“假签名”在部分网络/地区可用（社区 doubao-free-api 方案），但豆包随时会收紧风控。
+  - 纯“假签名”在部分网络/地区可用，但豆包随时会收紧风控。
   - 被 400/403 拒绝时，在 .env 填上从浏览器抓到的真实 DOUBAO_MS_TOKEN / DOUBAO_A_BOGUS，
     或开启 DOUBAO_SIGN_ENABLED 走内置 Playwright 实时签名。
 """
 from __future__ import annotations
 
 import json
+import logging
 import random
 import string
 import time
@@ -33,6 +34,8 @@ from gateway.response import (
 )
 from gateway.sse import iter_sse_events
 from providers.base import BaseProvider, ProviderError
+
+log = logging.getLogger("irmapi.doubao_web")
 
 # ---- 豆包网页版后端常量（改版时主要改这里）----
 DOUBAO_BASE = "https://www.doubao.com"
@@ -351,7 +354,7 @@ class DoubaoWebProvider(BaseProvider):
                 timeout=15.0,
             )
         except Exception:
-            pass
+            log.debug("清理豆包会话失败（不影响本次回答）", exc_info=True)
 
     def _stream(self, resp: httpx.Response, cookie: str) -> Iterator[str]:
         chunk_id = f"chatcmpl-{uuid.uuid4().hex}"

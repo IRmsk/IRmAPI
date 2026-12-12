@@ -1,9 +1,8 @@
 # IRmAPI
 
-一个**类似 Chat2API** 的多通道 OpenAI 兼容 API 网关，**内置豆包（Doubao）**，并集成 DeepSeek / 通义千问 Qwen，帮你实现「词元自由」。
+**多通道 OpenAI 兼容大模型网关**：一个本地服务，把豆包、DeepSeek、通义千问和任意 OpenAI 兼容上游统一成一套 `/v1/chat/completions` 接口，任何 OpenAI 客户端、SDK、Dify / LobeChat / NextChat 直接接入即可。
 
-> Chat2API 的思路是：把网页版 ChatGPT 的会话凭据，包装成 OpenAI 格式的 API 接口。
-> IRmAPI 做同样的事，但主角换成**豆包**，并且同时支持豆包官方 API、DeepSeek、通义千问和任意 OpenAI 兼容上游。
+自带官方通道和网页版通道两套走法：官方 API 稳定合规、有免费额度；网页版通道用浏览器 Cookie 免 Key（默认关闭，需显式开启）。两条链路按模型名自动路由，官方优先。
 
 ```
 你的客户端（任何 OpenAI 兼容工具 / SDK / Dify / LobeChat / NextChat...）
@@ -45,7 +44,7 @@ python app.py          # 默认 0.0.0.0:5005
 curl http://127.0.0.1:5005/v1/models
 curl -N http://127.0.0.1:5005/v1/chat/completions \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer 你的凭据" \
+  -H "Authorization: Bearer 你的授权码" \
   -d '{"model":"doubao-web","messages":[{"role":"user","content":"你好"}],"stream":true}'
 ```
 
@@ -132,13 +131,26 @@ python app.py
 
 手机/局域网其它设备访问时，把 base_url 指向运行设备的 `http://<IP>:5005/v1` 即可。
 
-## 认证（Authorization）两种用法
+## 认证（Authorization）
 
-和 Chat2API 保持一致：
+默认只有一种用法：
 
-1. **客户端直传凭据**：请求头 `Authorization: Bearer <cookie 或 sessionid>`，网关直接拿它去调豆包。
-2. **服务端账号池**：在 `.env` 设置 `AUTHORIZATION=你的授权码`，客户端用这个授权码当 Key；
-   网关自动从服务端凭据池（`DOUBAO_COOKIE_1..N` / `DEEPSEEK_COOKIE_1..N` / `ARK_API_KEY` 等）随机挑选账号，支持多账号轮询、请求失败自动换下一个。
+**服务端账号池**：`.env` 里设 `AUTHORIZATION=你的授权码`（多个用逗号分隔），客户端把这个授权码当 API Key 用。网关从服务端凭据池（`DOUBAO_COOKIE_1..N` / `DEEPSEEK_COOKIE_1..N` / `ARK_API_KEY` 等）随机挑账号，支持多账号轮询、失败自动换下一个。
+
+`AUTHORIZATION` 以外的任何 Key 一律 401，网关不会替你转发匿名请求。
+
+另一种用法**默认关闭**：客户端直传自己的凭据，`Authorization: Bearer <cookie 或 sessionid>`。需要时设 `ALLOW_CLIENT_CREDENTIALS=1` 开启——适合自己多设备共用，不适合公开部署。
+
+## 安全与限流
+
+| 配置项 | 默认值 | 说明 |
+|---|---|---|
+| `AUTHORIZATION` | 空（**为空拒绝启动**） | 网关授权码，唯一凭证 |
+| `ALLOW_CLIENT_CREDENTIALS` | `0` | 是否允许客户端直传凭据；关闭时非授权码直接 401 |
+| `RATE_LIMIT_RPM` | `60` | 每个客户端 IP 每分钟最多请求数，`0` 关闭 |
+| `MAX_CONCURRENT` | `8` | 同时进行的上游调用上限，超了直接 429（防止把账号池打爆封号） |
+| `CONSOLE_KEY` | 空 | 控制台口令，设置后 `/api/*` 需要 `X-Console-Key` |
+| `HOST` | `127.0.0.1` | 默认只监听本机；要局域网访问改 `0.0.0.0` 并务必设好上面的 Key |
 
 ## 获取各通道凭据
 
@@ -194,13 +206,13 @@ python app.py
 - [x] **通义千问 Qwen 通道**（网页版 Cookie 免 Key 逆向 / 阿里云百炼官方免费额度）
 - [x] 通用 OpenAI 兼容上游（Kimi / 硅基流动 / Ollama ...）
 - [x] 多账号轮询、失败重试、会话不留痕（自动删除豆包侧会话）
-- [x] 服务端账号池 + 客户端直传凭据两种认证模式
+- [x] 严格鉴权（只认服务端授权码）+ 每客户端限流 + 上游并发上限
 - [x] 配置热重载 `/api/reload`（改 .env 不用重启）
 - [x] Docker / Termux 均可运行
 - [x] 深色 Web 控制台（概览 / 凭据教程 / 在线调试 / 接入说明，零外部依赖，支持锚点直达）
 - [x] 桌面版 exe（`build.bat` 一键打包，pywebview 原生窗口，带 IRm 艺术字图标）
 - [x] **桌面版/APK 软件内一键登录豆包·DeepSeek·千问自动抓 Cookie**
-- [x] 单元测试 47 项
+- [x] 单元测试 57 项（含鉴权与限流用例）
 
 ## 测试
 
@@ -234,7 +246,8 @@ irmapi/
 ├── gateway/
 │   ├── config.py          # .env 配置（含 DeepSeek / Qwen / 一键登录字段）
 │   ├── routing.py         # 模型名 -> 通道（deepseek->DeepSeek，qwen->千问）
-│   ├── tokens.py          # 认证与账号池
+│   ├── tokens.py          # 认证与账号池（严格模式 + 常量时间比对）
+│   ├── limiter.py         # 限流（每客户端 RPM）与上游并发闸门
 │   ├── stats.py           # 运行统计（请求量 / 成功率 / 错误）
 │   ├── sse.py             # SSE 编解码
 │   ├── response.py        # OpenAI 响应构建
@@ -247,5 +260,5 @@ irmapi/
 │   ├── qwen_web.py        # 通义千问网页版逆向通道（免 Key，浏览器 Cookie）
 │   ├── openai_compat.py   # 通用 OpenAI 兼容通道
 │   └── registry.py        # 通道注册表
-└── tests/                 # 单元测试（47 项）
+└── tests/                 # 单元测试（57 项）
 ```

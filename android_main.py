@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import logging
 import os
 import sys
 import threading
@@ -19,6 +20,8 @@ import time
 import traceback
 import urllib.request
 from pathlib import Path
+
+log = logging.getLogger("irmapi.android")
 
 # Kivy 中文字体：用 LabelBase.register 注册系统中文字体，再设为默认
 from kivy.config import Config
@@ -36,7 +39,7 @@ for _f in _CJK_FONT_CANDIDATES:
             LabelBase.register(name="IRmCJK", fn_regular=_f)
             Config.set("kivy", "default_font", "IRmCJK")
         except Exception:
-            pass
+            log.warning("中文字体注册失败: %s", _f, exc_info=True)
         break
 
 from kivy.app import App
@@ -74,10 +77,11 @@ def run_gateway() -> None:
         # Android 上 uvloop 不可用，显式用 asyncio
         uvicorn.run(app, host="127.0.0.1", port=_PORT, log_level="warning", loop="asyncio")
     except Exception:
+        log.exception("网关启动失败")
         try:
             _error_log().write_text(traceback.format_exc(), encoding="utf-8")
         except Exception:
-            pass
+            log.error("错误日志写入失败: %s", _error_log(), exc_info=True)
 
 
 def wait_port(port: int, timeout: float = 12.0) -> bool:
@@ -98,7 +102,7 @@ def reload_gateway() -> None:
         )
         urllib.request.urlopen(req, timeout=5)
     except Exception:
-        pass
+        log.warning("配置热重载失败，网关可能尚未就绪", exc_info=True)
 
 
 def save_cookie(env_var: str, cookie_str: str) -> str:
@@ -172,7 +176,7 @@ def android_webview_login(name: str) -> str:
             try:
                 act.setContentView(old_view)
             except Exception:
-                pass
+                log.warning("恢复 WebView 前的界面失败", exc_info=True)
 
     def _poll():
         from jnius import autoclass
@@ -239,7 +243,7 @@ class IrmUi(BoxLayout):
                     last = err.strip().splitlines()[-1] if err.strip() else ""
                     msg = f"网关启动失败: {last[:60]}"
             except Exception:
-                pass
+                log.warning("读取网关错误日志失败", exc_info=True)
             self.status.text = msg
         Clock.schedule_once(self._tick, 3)
 

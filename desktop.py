@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import logging
 import os
 import sys
 import threading
@@ -16,6 +17,8 @@ import time
 import urllib.request
 from pathlib import Path
 from typing import Any
+
+log = logging.getLogger("irmapi.desktop")
 
 _BASE_DIR = Path(__file__).resolve().parent
 _LOGIN_TIMEOUT = 10 * 60  # 登录窗口超时（秒）
@@ -131,7 +134,7 @@ class ConsoleApi:
                 try:
                     login_win.destroy()
                 except Exception:
-                    pass
+                    log.warning("关闭登录窗口失败", exc_info=True)
                 print(f"[IRmAPI] {msg}")
                 return
             if not state["done"]:
@@ -139,7 +142,7 @@ class ConsoleApi:
                 try:
                     login_win.destroy()
                 except Exception:
-                    pass
+                    log.warning("关闭登录窗口失败", exc_info=True)
 
         time.sleep(0.3)
         try:
@@ -182,7 +185,7 @@ class ConsoleApi:
             )
             urllib.request.urlopen(req, timeout=5)
         except Exception:
-            pass
+            log.warning("配置热重载失败，网关可能尚未就绪", exc_info=True)
 
 
 def main() -> int:

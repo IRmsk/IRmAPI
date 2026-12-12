@@ -36,6 +36,16 @@ class Config:
     # 控制台访问口令（可选；设置了则打开 /console 需要输入）
     console_key: str = field(default_factory=lambda: _env("CONSOLE_KEY"))
 
+    # 安全：每个调用方每分钟最多请求数（0 = 不限制）
+    rate_limit_rpm: int = field(default_factory=lambda: int(_env("RATE_LIMIT_RPM", "60")))
+    # 安全：同时进行的上游调用数上限（0 = 不限制），防止账号池被打爆
+    max_concurrent: int = field(default_factory=lambda: int(_env("MAX_CONCURRENT", "8")))
+    # 安全：是否允许客户端直传自己的凭据（默认关闭）
+    # 关闭后网关只认 AUTHORIZATION 里的授权码，任何非授权码直接 401
+    allow_client_credentials: bool = field(
+        default_factory=lambda: _env("ALLOW_CLIENT_CREDENTIALS", "0") == "1"
+    )
+
     # 豆包网页版
     # 完整 Cookie（推荐）：DOUBAO_COOKIE_1、DOUBAO_COOKIE_2 ... 支持多账号轮询
     doubao_cookies: list[str] = field(default_factory=list)
