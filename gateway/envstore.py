@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -141,3 +142,36 @@ def set_env_value(key: str, value: str) -> None:
         if os.path.exists(tmp):
             os.unlink(tmp)
         raise
+
+
+def sanitize_env_file(path: str | Path) -> int:
+    """删掉 .env 里 dotenv 无法解析的残行（历史粘贴 Netscape 留下的碎片）。
+
+    只保留空行、# 注释、以及 KEY=VALUE 形态的行。返回删掉的条数。
+    """
+    p = Path(path)
+    if not p.exists():
+        return 0
+    try:
+        original = p.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return 0
+
+    kept: list[str] = []
+    for line in original:
+        stripped = line.strip()
+        if stripped.startswith("#HttpOnly_"):
+            continue          # Netscape 导出的残留，不是注释也不是配置
+        if not stripped or stripped.startswith("#"):
+            kept.append(line)
+        elif re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", line):
+            kept.append(line)
+
+    dropped = len(original) - len(kept)
+    if dropped:
+        try:
+            p.write_text("\n".join(kept).rstrip() + "\n", encoding="utf-8")
+            p.chmod(0o600)
+        except OSError:
+            return 0
+    return dropped

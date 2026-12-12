@@ -139,6 +139,13 @@ class Config:
 
 
 def load_config() -> Config:
+    try:
+        from gateway.envstore import sanitize_env_file
+        dropped = sanitize_env_file(env_file_path())
+        if dropped:
+            log.warning(".env 里有 %d 行残留碎片已自动清理（历史上粘贴 Netscape 格式留下的）", dropped)
+    except Exception:
+        log.debug("清理 .env 失败", exc_info=True)
     load_dotenv_file()  # 热重载：先重读 .env，再构造配置
     cfg = Config()
     # 扫描 DOUBAO_COOKIE_1..N（完整 Cookie，多账号轮询）

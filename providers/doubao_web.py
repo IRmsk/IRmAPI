@@ -424,6 +424,7 @@ class DoubaoWebProvider(BaseProvider):
         text_len = 0
         buffer = ""
         seen_types: list[Any] = []
+        samples: dict[Any, str] = {}
         try:
             for raw in resp.iter_text():
                 self._debug_dump(raw)
@@ -436,6 +437,8 @@ class DoubaoWebProvider(BaseProvider):
                     et = event.get("event_type")
                     if et not in seen_types:
                         seen_types.append(et)
+                    if et not in (2001, "2001", 2002, "2002", 2003, "2003") and et not in samples:
+                        samples[et] = json.dumps(event, ensure_ascii=False)[:900]
                     if et in (2002, "2002") and not conversation_id:
                         conversation_id = self._extract_conversation_id(event)
                     elif et in (2001, "2001"):
@@ -458,6 +461,8 @@ class DoubaoWebProvider(BaseProvider):
                 "可设 IRMAPI_DEBUG_UPSTREAM=1 抓原始响应。",
                 seen_types, buffer[:400],
             )
+            for et, sample in samples.items():
+                log.warning("未识别事件 event_type=%s 的内容样本: %s", et, sample)
 
         if not text_done:
             yield build_stop_chunk(chunk_id, "doubao-web")
