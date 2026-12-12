@@ -9,7 +9,7 @@ from gateway.config import Config
 from gateway.response import build_error, build_final, build_stop_chunk
 from gateway.routing import RoutingError, resolve_provider_key
 from gateway.sse import iter_sse_events
-from gateway.envstore import ALLOWED_KEYS, set_env_value
+from gateway.envstore import ALLOWED_KEYS, normalize_cookie, set_env_value
 from gateway.limiter import ConcurrencyLimiter, RateLimiter
 from gateway.tokens import TokenPool, _AuthError
 
@@ -250,3 +250,19 @@ def test_envstore_rejects_unknown_key(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         set_env_value("HOST", "0.0.0.0")
     assert "HOST" not in ALLOWED_KEYS
+
+
+def test_normalize_cookie_netscape():
+    raw = (
+        "# Netscape HTTP Cookie File\n"
+        ".doubao.com\tTRUE\t/\tFALSE\t1797153861\tbiz_trace_id\tb6380627\n"
+        "#HttpOnly_.doubao.com\tTRUE\t/\tFALSE\t1799659169\tsessionid\tabc123\n"
+    )
+    out = normalize_cookie(raw)
+    assert out == "biz_trace_id=b6380627; sessionid=abc123"
+
+
+def test_normalize_cookie_json_and_header():
+    assert normalize_cookie('[{"name":"a","value":"1"},{"name":"b","value":"2"}]') == "a=1; b=2"
+    assert normalize_cookie("sessionid=abc; ttwid=def") == "sessionid=abc; ttwid=def"
+    assert normalize_cookie('"sessionid=abc"') == "sessionid=abc"

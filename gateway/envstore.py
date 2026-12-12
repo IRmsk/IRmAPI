@@ -1,6 +1,7 @@
 """读写 .env：只允许改动白名单内的键，写入时保持 0600 权限、原子替换。"""
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -48,10 +49,63 @@ def _quote_if_needed(value: str) -> str:
     return value
 
 
+def normalize_cookie(raw: str) -> str:
+    """把各种导出格式的 Cookie 统一成 "k=v; k=v" 请求头格式。
+
+    支持三种：
+      1. Header String（本来就是 k=v; k=v）—— 原样返回
+      2. Netscape cookie 文件（Tab 分隔，Cookie-Editor 的 Netscape 导出）
+      3. JSON 数组（Cookie-Editor 的 JSON 导出，[{name, value}, ...]）
+    """
+    text = (raw or "").strip()
+    if not text:
+        return ""
+
+    # 去掉粘贴时可能带上的引号
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in ("\"", "'"):
+        text = text[1:-1].strip()
+
+    # 格式 3：JSON 数组
+    if text.startswith("["):
+        try:
+            items = json.loads(text)
+            pairs = [
+                f"{it['name']}={it['value']}"
+                for it in items
+                if isinstance(it, dict) and it.get("name") and it.get("value") is not None
+            ]
+            if pairs:
+                return "; ".join(pairs)
+        except (json.JSONDecodeError, TypeError):
+            pass
+
+    # 格式 2：Netscape（特征：Tab 分隔，或带 # Netscape 头）
+    if "\t" in text or text.lstrip().startswith("# Netscape"):
+        pairs: list[str] = []
+        for line in text.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            if line.startswith("#HttpOnly_"):
+                line = line[len("#HttpOnly_"):]
+            elif line.startswith("#"):
+                continue
+            fields = line.split("\t")
+            if len(fields) >= 7 and fields[5]:
+                pairs.append(f"{fields[5]}={fields[6]}")
+        if pairs:
+            return "; ".join(pairs)
+
+    # 格式 1：原样
+    return text
+
+
 def set_env_value(key: str, value: str) -> None:
     """把 key=value 写进 .env（存在则替换该行，不存在则追加）。"""
     if key not in ALLOWED_KEYS:
         raise ValueError(f"不允许修改的配置项: {key}")
+    if "COOKIE" in key:
+        value = normalize_cookie(value)
 
     path = env_path()
     line = f"{key}={_quote_if_needed(value)}"

@@ -296,7 +296,7 @@ input[type=range]{flex:1;accent-color:var(--primary)}
           <option value="DEEPSEEK_API_KEY">DeepSeek 官方 Key</option>
           <option value="QWEN_API_KEY">百炼 API Key（官方）</option>
         </select>
-        <textarea id="env-val" rows="4" placeholder="把整串 Cookie / Key 粘到这里，不要加引号"
+        <textarea id="env-val" rows="4" placeholder="Cookie 三种格式都行：Header String（sessionid=...; ttwid=...）、Netscape 导出文件、JSON 数组。直接粘，不用管引号"
           style="width:100%;margin-top:10px;padding:10px;border-radius:10px;background:var(--panel2);border:1px solid var(--border);color:var(--text);font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.5;resize:vertical"></textarea>
         <div style="display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap">
           <button class="btn primary" onclick="saveEnv()">保存并生效</button>
