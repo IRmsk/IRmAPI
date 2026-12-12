@@ -106,6 +106,8 @@ def set_env_value(key: str, value: str) -> None:
         raise ValueError(f"不允许修改的配置项: {key}")
     if "COOKIE" in key:
         value = normalize_cookie(value)
+    # 兜底：任何换行都会把 .env 写坏（dotenv 无法解析），压成单行空格
+    value = " ".join(value.splitlines()).strip()
 
     path = env_path()
     line = f"{key}={_quote_if_needed(value)}"
