@@ -8,6 +8,8 @@ venv/
 
 # 环境与密钥（不要提交）
 .env
+.irmapi_device.json
+.debug_upstream.log
 
 # 测试与工具
 .pytest_cache/
@@ -17,7 +19,6 @@ venv/
 dist/
 build/
 bin/
-.buildozer/
 
 # 系统
 .DS_Store

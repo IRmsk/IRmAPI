@@ -1,691 +1,1087 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0f14">
 <title>IRmAPI 控制台</title>
 <style>
 :root{
-  --bg:#0b0e14; --panel:#131826; --panel2:#1a2131; --border:#222c40;
-  --text:#e6e9f0; --muted:#8b94a7; --primary:#2dd4bf; --blue:#38bdf8;
-  --green:#34d399; --amber:#fbbf24; --red:#f87171;
-  --r:14px; --shadow:0 8px 24px rgba(0,0,0,.35);
+  --bg:#0b0f14; --bg2:#0f151d; --panel:#131b25; --panel2:#182230;
+  --line:#22303f; --line2:#2c3d50;
+  --text:#e8eef6; --muted:#8b9bb0; --dim:#5f7286;
+  --brand:#3ddc97; --brand2:#2bb37a; --blue:#5aa9ff; --amber:#ffb454;
+  --red:#ff6b6b; --purple:#b48cff;
+  --r:14px; --r-sm:10px;
+  --shadow:0 6px 24px rgba(0,0,0,.35);
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
 }
-*{margin:0;padding:0;box-sizing:border-box}
-html,body{height:100%}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;height:100%}
 body{
   background:var(--bg); color:var(--text);
-  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC","Noto Sans SC",Roboto,sans-serif;
-  font-size:14px; line-height:1.6;
-  background-image:radial-gradient(1000px 500px at 80% -10%, rgba(45,212,191,.08), transparent 60%),
-                   radial-gradient(800px 400px at -10% 110%, rgba(56,189,248,.07), transparent 60%);
+  font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  overscroll-behavior-y:none;
 }
+button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit}
+button{cursor:pointer;border:none;background:none}
 a{color:var(--blue);text-decoration:none}
-::selection{background:rgba(45,212,191,.3)}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-thumb{background:var(--line2);border-radius:8px}
+::-webkit-scrollbar-track{background:transparent}
+.hidden{display:none!important}
 
 /* ---------- 布局 ---------- */
-.layout{display:flex;min-height:100vh}
-.sidebar{
-  width:210px;flex-shrink:0;padding:18px 12px;
-  border-right:1px solid var(--border);background:rgba(19,24,38,.6);
-  position:sticky;top:0;height:100vh;overflow-y:auto;
+.app{display:flex;flex-direction:column;height:100dvh;min-height:100vh}
+.topbar{
+  display:flex;align-items:center;gap:10px;padding:10px 14px;
+  background:var(--bg2);border-bottom:1px solid var(--line);
+  padding-top:calc(10px + env(safe-area-inset-top));flex:0 0 auto;
 }
-.main{flex:1;min-width:0;padding:22px 28px 60px}
-@media (max-width:820px){
-  .layout{flex-direction:column}
-  .sidebar{width:100%;height:auto;position:static;display:flex;align-items:center;gap:6px;padding:10px;overflow-x:auto;border-right:none;border-bottom:1px solid var(--border)}
-  .brand{margin-right:auto}
-  .nav{display:flex;gap:4px}
-  .main{padding:16px 14px 60px}
+.logo{display:flex;align-items:center;gap:9px;font-weight:700;letter-spacing:.3px}
+.logo .mark{
+  width:28px;height:28px;border-radius:8px;display:grid;place-items:center;
+  background:linear-gradient(135deg,var(--brand),var(--blue));color:#04121a;font-size:13px;font-weight:800;
 }
-
-/* ---------- 品牌 ---------- */
-.brand{display:flex;align-items:center;gap:10px;padding:6px 8px 18px}
-.logo{
-  width:36px;height:36px;border-radius:11px;flex-shrink:0;position:relative;overflow:hidden;
-  background:radial-gradient(130% 130% at 22% 12%, #132a33 0%, #0b0e14 62%);
-  border:1px solid rgba(45,212,191,.35);
-  display:flex;align-items:center;justify-content:center;
-  box-shadow:0 0 18px rgba(45,212,191,.28), inset 0 0 10px rgba(45,212,191,.12);
-}
-.logo::after{
-  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
-  background:linear-gradient(135deg,rgba(45,212,191,.28),transparent 55%);
-}
-.logo .t{
-  position:relative;z-index:1;font-size:13.5px;font-weight:900;font-style:italic;letter-spacing:-.5px;
-  background:linear-gradient(180deg,#eafffb 0%,#2dd4bf 45%,#0ea5e9 100%);
-  -webkit-background-clip:text;background-clip:text;color:transparent;
-  filter:drop-shadow(0 1px 0 rgba(0,0,0,.65)) drop-shadow(0 0 7px rgba(45,212,191,.75));
-}
-.brand .name{font-weight:700;font-size:15px;letter-spacing:.2px}
-.brand .sub{font-size:11px;color:var(--muted);margin-top:-2px}
-
-/* ---------- 导航 ---------- */
-.nav{display:flex;flex-direction:column;gap:4px}
-.nav button{
-  display:flex;align-items:center;gap:11px;width:100%;
-  padding:10px 12px;border:none;border-radius:10px;cursor:pointer;
-  background:transparent;color:var(--muted);font-size:13.5px;text-align:left;
-  transition:all .15s;font-family:inherit;
-}
-.nav button:hover{background:var(--panel2);color:var(--text)}
-.nav button.active{background:linear-gradient(135deg,rgba(45,212,191,.16),rgba(56,189,248,.1));color:var(--primary);font-weight:600}
-.nav button svg{width:17px;height:17px;flex-shrink:0}
-
-/* ---------- 头部 ---------- */
-.hdr{display:flex;align-items:center;gap:14px;margin-bottom:22px;flex-wrap:wrap}
-.hdr h1{font-size:20px;font-weight:700}
-.hdr .dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 10px var(--green)}
-.hdr .statusline{color:var(--muted);font-size:12.5px}
+.logo small{display:block;font-size:10px;color:var(--dim);font-weight:500;letter-spacing:.5px}
+.topbar .sp{flex:1}
 .pill{
-  display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;
-  font-size:12px;font-weight:600;background:var(--panel2);border:1px solid var(--border);color:var(--muted);
+  display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;
+  background:var(--panel);border:1px solid var(--line);font-size:12px;color:var(--muted);white-space:nowrap;
 }
-.pill.on{color:var(--green);border-color:rgba(52,211,153,.35);background:rgba(52,211,153,.08)}
-
-/* ---------- 卡片 ---------- */
-.card{background:var(--panel);border:1px solid var(--border);border-radius:var(--r);padding:18px;box-shadow:var(--shadow)}
-.card h3{font-size:14px;font-weight:700;margin-bottom:4px;display:flex;align-items:center;gap:8px}
-.card .sub{font-size:12px;color:var(--muted);margin-bottom:14px}
-.grid{display:grid;gap:14px}
-.g-stats{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
-.g-ch{grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}
-@media (min-width:1100px){.g-two{grid-template-columns:1fr 1fr}}
-
-/* 统计卡 */
-.stat{background:var(--panel);border:1px solid var(--border);border-radius:var(--r);padding:16px 18px;box-shadow:var(--shadow)}
-.stat .k{font-size:12px;color:var(--muted)}
-.stat .v{font-size:26px;font-weight:800;margin-top:4px;letter-spacing:.3px}
-.stat .v small{font-size:13px;color:var(--muted);font-weight:500}
-
-/* 通道卡 */
-.ch{background:var(--panel);border:1px solid var(--border);border-radius:var(--r);padding:16px 18px;box-shadow:var(--shadow);position:relative;overflow:hidden}
-.ch::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--muted)}
-.ch.on::before{background:var(--green)}
-.ch.off::before{background:var(--red)}
-.ch .top{display:flex;align-items:center;gap:10px;margin-bottom:6px}
-.ch .ico{width:30px;height:30px;border-radius:9px;display:flex;align-items:center;justify-content:center;background:var(--panel2);border:1px solid var(--border)}
-.ch .ico svg{width:16px;height:16px;color:var(--primary)}
-.ch .nm{font-weight:700;font-size:14px}
-.ch .st{margin-left:auto;font-size:11.5px;font-weight:600;padding:2px 9px;border-radius:999px}
-.ch .st.on{color:var(--green);background:rgba(52,211,153,.1)}
-.ch .st.off{color:var(--red);background:rgba(248,113,113,.1)}
-.ch .ds{font-size:12px;color:var(--muted)}
-.ch .dt{font-size:12px;color:var(--blue);margin-top:6px;word-break:break-all}
-
-/* 模型 chips */
-.models{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
-.chip{font-size:12px;padding:4px 12px;border-radius:999px;background:var(--panel2);border:1px solid var(--border);color:var(--text);font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
-.chip i{color:var(--muted);font-style:normal}
-
-/* ---------- 凭据 ---------- */
-.cred{display:flex;align-items:flex-start;gap:14px;padding:15px 16px;background:var(--panel);border:1px solid var(--border);border-radius:var(--r);margin-bottom:12px}
-.cred .ico{width:34px;height:34px;border-radius:10px;background:var(--panel2);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;flex-shrink:0}
-.cred .ico svg{width:17px;height:17px;color:var(--primary)}
-.cred .bd{flex:1;min-width:0}
-.cred .nm{font-weight:700;font-size:13.5px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.cred .badge{font-size:11px;padding:1px 8px;border-radius:999px;font-weight:600}
-.cred .badge.ok{color:var(--green);background:rgba(52,211,153,.1)}
-.cred .badge.no{color:var(--amber);background:rgba(251,191,36,.1)}
-.cred .val{font-size:12px;color:var(--muted);margin-top:4px;word-break:break-all;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
-
-/* ---------- 折叠面板 ---------- */
-details{background:var(--panel);border:1px solid var(--border);border-radius:var(--r);margin-top:14px}
-summary{cursor:pointer;padding:13px 16px;font-weight:600;font-size:13.5px;color:var(--text);list-style:none;display:flex;align-items:center;gap:8px}
-summary::-webkit-details-marker{display:none}
-summary::before{content:"▸";color:var(--primary);transition:transform .15s}
-details[open] summary::before{transform:rotate(90deg)}
-details .in{padding:0 16px 16px;font-size:12.8px;color:var(--muted)}
-details .in code{display:block;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:8px 0;color:var(--text);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;overflow-x:auto;white-space:pre-wrap}
-
-/* ---------- Playground ---------- */
-.play{display:grid;grid-template-columns:280px 1fr;gap:14px;align-items:start}
-@media (max-width:900px){.play{grid-template-columns:1fr}}
-.pg-left{display:flex;flex-direction:column;gap:14px;position:sticky;top:20px}
-@media (max-width:900px){.pg-left{position:static}}
-.fld label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
-.fld select,.fld input[type=text],.fld textarea{
-  width:100%;background:var(--panel2);border:1px solid var(--border);color:var(--text);
-  border-radius:10px;padding:9px 12px;font-size:13px;font-family:inherit;outline:none;
+.dot{width:7px;height:7px;border-radius:50%;background:var(--dim);flex:0 0 auto}
+.dot.on{background:var(--brand);box-shadow:0 0 0 3px rgba(61,220,151,.15)}
+.dot.warn{background:var(--amber)}
+.dot.err{background:var(--red)}
+.iconbtn{
+  width:34px;height:34px;border-radius:9px;display:grid;place-items:center;
+  background:var(--panel);border:1px solid var(--line);color:var(--muted);flex:0 0 auto;
 }
-.fld select:focus,.fld input:focus,.fld textarea:focus{border-color:var(--primary)}
-.fld textarea{resize:vertical;min-height:70px}
-.slider-row{display:flex;align-items:center;gap:10px}
-input[type=range]{flex:1;accent-color:var(--primary)}
-.slider-row .num{font-size:12px;color:var(--primary);font-weight:700;width:34px;text-align:right}
-.toggle{display:flex;align-items:center;gap:10px;cursor:pointer;user-select:none}
-.toggle .sw{width:38px;height:21px;border-radius:999px;background:var(--panel2);border:1px solid var(--border);position:relative;transition:.15s}
-.toggle .sw::after{content:"";position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;background:var(--muted);transition:.15s}
-.toggle input{display:none}
-.toggle input:checked + .sw{background:rgba(45,212,191,.25);border-color:var(--primary)}
-.toggle input:checked + .sw::after{left:19px;background:var(--primary)}
+.iconbtn:active{background:var(--panel2)}
+.iconbtn svg{width:17px;height:17px}
+
+.body{display:flex;flex:1;min-height:0}
+.rail{
+  width:196px;flex:0 0 auto;background:var(--bg2);border-right:1px solid var(--line);
+  padding:12px 10px;display:flex;flex-direction:column;gap:3px;overflow-y:auto;
+}
+.rail button{
+  display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:var(--r-sm);
+  color:var(--muted);font-size:14px;text-align:left;width:100%;
+}
+.rail button svg{width:18px;height:18px;flex:0 0 auto}
+.rail button.active{background:var(--panel2);color:var(--text);font-weight:600}
+.rail button:hover:not(.active){background:var(--panel)}
+.rail .badge-n{
+  margin-left:auto;background:var(--red);color:#fff;font-size:10px;
+  padding:1px 6px;border-radius:999px;font-weight:700;
+}
+.main{flex:1;min-width:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.wrap{max-width:1120px;margin:0 auto;padding:16px}
+.tabbar{display:none}
+
+/* ---------- 通用组件 ---------- */
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:16px;margin-bottom:14px}
+.card>h3{margin:0 0 4px;font-size:15px;font-weight:650}
+.card .sub{color:var(--muted);font-size:12.5px;margin-bottom:12px}
+.grid{display:grid;gap:12px}
+.g4{grid-template-columns:repeat(4,1fr)}
+.g3{grid-template-columns:repeat(3,1fr)}
+.g2{grid-template-columns:repeat(2,1fr)}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px}
+.kpi .lb{color:var(--muted);font-size:12px;display:flex;align-items:center;gap:6px}
+.kpi .vl{font-size:24px;font-weight:700;margin-top:6px;letter-spacing:-.5px;font-variant-numeric:tabular-nums}
+.kpi .ex{color:var(--dim);font-size:11.5px;margin-top:2px}
 .btn{
-  border:none;border-radius:11px;padding:11px 16px;font-size:13.5px;font-weight:700;cursor:pointer;
-  font-family:inherit;transition:all .15s;display:inline-flex;align-items:center;gap:8px;justify-content:center;
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;
+  padding:9px 15px;border-radius:var(--r-sm);background:var(--panel2);
+  border:1px solid var(--line2);color:var(--text);font-size:13.5px;font-weight:550;
+  transition:filter .12s;
 }
-.btn.primary{background:linear-gradient(135deg,var(--primary),var(--blue));color:#0b0e14;box-shadow:0 6px 18px rgba(45,212,191,.25)}
-.btn.primary:hover{filter:brightness(1.08)}
-.btn.ghost{background:var(--panel2);color:var(--text);border:1px solid var(--border)}
-.btn.ghost:hover{border-color:var(--primary)}
-.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn:hover{filter:brightness(1.15)}
+.btn:active{transform:translateY(1px)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
 .btn svg{width:15px;height:15px}
+.btn.primary{background:linear-gradient(135deg,var(--brand),var(--brand2));color:#04121a;border-color:transparent;font-weight:700}
+.btn.ghost{background:transparent;border-color:var(--line)}
+.btn.danger{color:var(--red);border-color:rgba(255,107,107,.35)}
+.btn.mini{padding:6px 11px;font-size:12.5px}
+.tag{display:inline-block;padding:2px 8px;border-radius:6px;font-size:11.5px;font-weight:600}
+.tag.ok{background:rgba(61,220,151,.14);color:var(--brand)}
+.tag.no{background:rgba(139,155,176,.14);color:var(--muted)}
+.tag.warn{background:rgba(255,180,84,.14);color:var(--amber)}
+.tag.err{background:rgba(255,107,107,.14);color:var(--red)}
+input[type=text],input[type=password],select,textarea{
+  width:100%;background:var(--bg);border:1px solid var(--line2);border-radius:var(--r-sm);
+  padding:10px 12px;outline:none;color:var(--text);
+}
+input:focus,select:focus,textarea:focus{border-color:var(--brand)}
+textarea{resize:vertical;min-height:88px;font-family:var(--mono);font-size:12.5px;line-height:1.55}
+select{appearance:none;background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238b9bb0' stroke-width='2'><path d='m6 9 6 6 6-6'/></svg>");
+  background-repeat:no-repeat;background-position:right 10px center;background-size:16px;padding-right:32px}
+label.fl{display:block;font-size:12.5px;color:var(--muted);margin:0 0 6px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.kv{display:flex;gap:10px;padding:7px 0;border-bottom:1px dashed var(--line);font-size:13px}
+.kv:last-child{border-bottom:none}
+.kv .k{color:var(--muted);flex:0 0 108px}
+.kv .v{flex:1;min-width:0;word-break:break-word}
+code{font-family:var(--mono);font-size:.9em;background:var(--bg);padding:1px 5px;border-radius:5px;border:1px solid var(--line)}
+.codebox{position:relative;margin-top:8px}
+.codebox pre{
+  margin:0;background:var(--bg);border:1px solid var(--line);border-radius:var(--r-sm);
+  padding:12px 12px;overflow-x:auto;font-family:var(--mono);font-size:12px;line-height:1.6;color:#cfe3f5;
+}
+.codebox .copy{position:absolute;top:7px;right:7px;padding:4px 9px;font-size:11.5px;border-radius:7px;
+  background:var(--panel2);border:1px solid var(--line2);color:var(--muted)}
+.empty{text-align:center;color:var(--dim);padding:34px 16px;font-size:13.5px}
+.spin{display:inline-block;width:13px;height:13px;border:2px solid var(--line2);border-top-color:var(--brand);border-radius:50%;animation:sp .7s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
 
-.pg-chat{background:var(--panel);border:1px solid var(--border);border-radius:var(--r);box-shadow:var(--shadow);display:flex;flex-direction:column;height:min(72vh,680px);min-height:420px}
-.pg-chat .head{padding:12px 16px;border-bottom:1px solid var(--border);font-size:12.5px;color:var(--muted);display:flex;align-items:center;gap:8px}
-.pg-chat .head .t{margin-left:auto;display:flex;gap:6px}
-.inputrow{display:flex;gap:8px;padding:12px 14px;border-top:1px solid var(--border)}
-.inputrow input{flex:1;background:var(--panel2);border:1px solid var(--border);color:var(--text);border-radius:11px;padding:10px 14px;font-size:13.5px;outline:none;font-family:inherit}
-.inputrow input:focus{border-color:var(--primary)}
-.inputrow .btn{width:42px;padding:0}
-.msgs{flex:1;overflow-y:auto;padding:18px;display:flex;flex-direction:column;gap:14px}
-.msg{max-width:82%;padding:10px 14px;border-radius:14px;font-size:13.5px;white-space:pre-wrap;word-break:break-word;animation:fade .2s ease}
+/* ---------- 通道卡 ---------- */
+.ch{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:13px;display:flex;flex-direction:column;gap:7px}
+.ch.on{border-color:rgba(61,220,151,.32)}
+.ch.cool{border-color:rgba(255,180,84,.4)}
+.ch .hd{display:flex;align-items:center;gap:8px}
+.ch .nm{font-weight:650;font-size:14px;flex:1;min-width:0}
+.ch .ds{color:var(--muted);font-size:12px}
+.ch .dt{color:var(--blue);font-size:11.5px;font-family:var(--mono);word-break:break-all}
+
+/* ---------- 对话 ---------- */
+.chat{display:flex;flex-direction:column;height:100%;min-height:0}
+.chat-head{padding:10px 14px;border-bottom:1px solid var(--line);background:var(--bg2);display:flex;gap:8px;align-items:center;flex-wrap:wrap;flex:0 0 auto}
+.chat-head select{width:auto;min-width:150px;flex:1 1 150px;padding:8px 30px 8px 11px;font-size:13px}
+.chat-tools{padding:9px 14px;border-bottom:1px solid var(--line);background:var(--bg2);display:flex;gap:14px;align-items:center;flex-wrap:wrap;font-size:12.5px;color:var(--muted);flex:0 0 auto}
+.switch{display:inline-flex;align-items:center;gap:7px;cursor:pointer;user-select:none}
+.switch input{display:none}
+.switch .track{width:34px;height:19px;border-radius:999px;background:var(--line2);position:relative;transition:background .15s}
+.switch .track::after{content:"";position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;background:#fff;transition:transform .15s}
+.switch input:checked+.track{background:var(--brand)}
+.switch input:checked+.track::after{transform:translateX(15px)}
+input[type=range]{width:96px;accent-color:var(--brand);padding:0;border:none;background:none}
+.msgs{flex:1;overflow-y:auto;padding:16px 14px;display:flex;flex-direction:column;gap:14px;-webkit-overflow-scrolling:touch}
+.msg{display:flex;gap:10px;max-width:100%;animation:fade .18s ease}
 @keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
-.msg.user{align-self:flex-end;background:linear-gradient(135deg,rgba(45,212,191,.18),rgba(56,189,248,.14));border:1px solid rgba(45,212,191,.25)}
-.msg.assistant{align-self:flex-start;background:var(--panel2);border:1px solid var(--border)}
-.msg.err{align-self:flex-start;background:rgba(248,113,113,.08);border:1px solid rgba(248,113,113,.3);color:var(--red)}
-.msg .who{font-size:10.5px;color:var(--muted);margin-bottom:4px;font-weight:600}
-.cursor{display:inline-block;width:7px;height:14px;background:var(--primary);vertical-align:-2px;animation:blink .8s infinite}
-@keyframes blink{50%{opacity:0}}
-.quick{display:flex;gap:8px;padding:0 16px 14px;flex-wrap:wrap}
-.quick button{font-size:11.5px;padding:5px 12px;border-radius:999px;border:1px solid var(--border);background:var(--panel2);color:var(--muted);cursor:pointer;font-family:inherit;transition:.15s}
-.quick button:hover{color:var(--primary);border-color:var(--primary)}
-
-/* ---------- 说明 ---------- */
-.doc{display:grid;gap:14px}
-.codebox{position:relative;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:13px 15px;margin-top:4px}
-.codebox pre{margin:0;overflow-x:auto;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.3px;white-space:pre-wrap;word-break:break-all}
-.codebox .copy{
-  position:absolute;top:8px;right:8px;background:var(--panel2);border:1px solid var(--border);color:var(--muted);
-  border-radius:7px;padding:3px 9px;font-size:11px;cursor:pointer;font-family:inherit;transition:.15s;
+.msg .av{width:28px;height:28px;border-radius:8px;flex:0 0 auto;display:grid;place-items:center;font-size:11px;font-weight:800}
+.msg.user{flex-direction:row-reverse}
+.msg.user .av{background:var(--panel2);color:var(--muted);border:1px solid var(--line2)}
+.msg.bot .av{background:linear-gradient(135deg,var(--brand),var(--blue));color:#04121a}
+.msg.err .av{background:rgba(255,107,107,.16);color:var(--red);border:1px solid rgba(255,107,107,.35)}
+.bubble{min-width:0;max-width:min(760px,86%);display:flex;flex-direction:column;gap:5px}
+.msg.user .bubble{align-items:flex-end}
+.content{
+  background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 13px;
+  word-break:break-word;overflow-wrap:anywhere;font-size:14.5px;line-height:1.7;
 }
-.codebox .copy:hover{color:var(--primary);border-color:var(--primary)}
-.kv{display:flex;gap:10px;align-items:flex-start;margin:8px 0}
-.kv .k{flex-shrink:0;font-weight:600;color:var(--text);min-width:78px}
-.kv .v{color:var(--muted)}
-
-/* ---------- 口令 ---------- */
-.gate{
-  position:fixed;inset:0;background:rgba(8,10,16,.85);backdrop-filter:blur(6px);
-  display:flex;align-items:center;justify-content:center;z-index:99;padding:20px;
+.msg.user .content{background:var(--panel2);border-color:var(--line2);white-space:pre-wrap}
+.msg.err .content{background:rgba(255,107,107,.07);border-color:rgba(255,107,107,.3);color:#ffc9c9;font-size:13.5px}
+.content>*:first-child{margin-top:0}
+.content>*:last-child{margin-bottom:0}
+.content p{margin:.5em 0}
+.content h1,.content h2,.content h3{margin:.7em 0 .35em;font-size:1.06em;font-weight:700}
+.content ul,.content ol{margin:.45em 0;padding-left:1.35em}
+.content li{margin:.2em 0}
+.content blockquote{margin:.5em 0;padding:.35em .8em;border-left:3px solid var(--line2);color:var(--muted)}
+.content pre{background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:10px;overflow-x:auto;margin:.55em 0;position:relative}
+.content pre code{background:none;border:none;padding:0;font-size:12.2px;line-height:1.6;display:block;color:#cfe3f5}
+.content table{border-collapse:collapse;margin:.5em 0;font-size:13px;display:block;overflow-x:auto}
+.content th,.content td{border:1px solid var(--line2);padding:5px 9px}
+.content th{background:var(--panel2)}
+.content hr{border:none;border-top:1px solid var(--line);margin:.8em 0}
+.meta{display:flex;gap:9px;align-items:center;font-size:11px;color:var(--dim);flex-wrap:wrap}
+.meta button{color:var(--dim);font-size:11px;padding:2px 6px;border-radius:5px}
+.meta button:hover{background:var(--panel2);color:var(--text)}
+.cursor{display:inline-block;width:7px;height:15px;background:var(--brand);vertical-align:-2px;animation:bl .9s step-end infinite;margin-left:2px}
+@keyframes bl{50%{opacity:0}}
+.banner{
+  margin:0;padding:10px 14px;background:rgba(255,180,84,.1);border-bottom:1px solid rgba(255,180,84,.3);
+  color:var(--amber);font-size:12.8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;flex:0 0 auto;
 }
-.gate .box{background:var(--panel);border:1px solid var(--border);border-radius:18px;padding:30px;width:min(380px,100%);text-align:center;box-shadow:var(--shadow)}
-.gate h2{font-size:17px;margin:14px 0 6px}
-.gate p{color:var(--muted);font-size:12.5px;margin-bottom:16px}
-.gate input{width:100%;background:var(--panel2);border:1px solid var(--border);color:var(--text);border-radius:10px;padding:11px 13px;font-size:14px;outline:none;text-align:center}
-.gate input:focus{border-color:var(--primary)}
-.gate .err{color:var(--red);font-size:12px;margin-top:8px;min-height:16px}
+.banner b{font-variant-numeric:tabular-nums}
+.composer{border-top:1px solid var(--line);background:var(--bg2);padding:10px 12px;padding-bottom:calc(10px + env(safe-area-inset-bottom));flex:0 0 auto}
+.composer .in{display:flex;gap:9px;align-items:flex-end}
+.composer textarea{
+  flex:1;min-height:44px;max-height:150px;resize:none;font-family:inherit;font-size:14.5px;
+  line-height:1.5;padding:11px 13px;border-radius:12px;
+}
+.sendbtn{width:44px;height:44px;border-radius:12px;flex:0 0 auto;display:grid;place-items:center;
+  background:linear-gradient(135deg,var(--brand),var(--brand2));color:#04121a}
+.sendbtn svg{width:19px;height:19px}
+.sendbtn.stop{background:var(--red);color:#fff}
+.sendbtn:disabled{opacity:.4}
+.chips{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}
+.chip{padding:5px 11px;border-radius:999px;background:var(--panel);border:1px solid var(--line);color:var(--muted);font-size:12px}
+.chip:active{background:var(--panel2)}
 
-.hidden{display:none!important}
-.mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
-.spin{display:inline-block;width:14px;height:14px;border:2px solid rgba(11,14,20,.4);border-top-color:#0b0e14;border-radius:50%;animation:rot .7s linear infinite}
-@keyframes rot{to{transform:rotate(360deg)}}
+/* ---------- 会话抽屉 ---------- */
+.drawer{position:fixed;inset:0;z-index:60;display:flex}
+.drawer .mask{flex:1;background:rgba(0,0,0,.55)}
+.drawer .panel{width:min(300px,84vw);background:var(--bg2);border-right:1px solid var(--line);display:flex;flex-direction:column;
+  padding-top:env(safe-area-inset-top)}
+.drawer .hd{padding:14px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px}
+.drawer .list{flex:1;overflow-y:auto;padding:8px}
+.sess{padding:10px 11px;border-radius:var(--r-sm);display:flex;gap:8px;align-items:center;color:var(--muted);font-size:13.5px}
+.sess.active{background:var(--panel2);color:var(--text)}
+.sess .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sess .x{color:var(--dim);padding:2px 6px;border-radius:5px;font-size:15px}
+
+/* ---------- 日志 ---------- */
+.logline{display:flex;gap:9px;padding:7px 0;border-bottom:1px solid var(--line);font-size:12.3px;font-family:var(--mono)}
+.logline .tm{color:var(--dim);flex:0 0 62px}
+.logline .lv{flex:0 0 54px;font-weight:700}
+.logline .ms{flex:1;min-width:0;word-break:break-word;color:#c6d6e6}
+.lv.INFO{color:var(--blue)} .lv.WARNING{color:var(--amber)} .lv.ERROR{color:var(--red)} .lv.DEBUG{color:var(--dim)}
+
+/* ---------- 表格 ---------- */
+.tbl{width:100%;border-collapse:collapse;font-size:12.5px}
+.tbl th{text-align:left;color:var(--muted);font-weight:600;padding:7px 8px;border-bottom:1px solid var(--line2);white-space:nowrap}
+.tbl td{padding:7px 8px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.tbl .ell{max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ---------- Toast / 门禁 ---------- */
+.toasts{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));z-index:90;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none;width:max-content;max-width:92vw}
+.toast{background:var(--panel2);border:1px solid var(--line2);border-radius:10px;padding:9px 15px;font-size:13px;box-shadow:var(--shadow);animation:tin .2s ease}
+.toast.ok{border-color:rgba(61,220,151,.45)} .toast.err{border-color:rgba(255,107,107,.45)}
+@keyframes tin{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.gate{position:fixed;inset:0;background:var(--bg);z-index:100;display:grid;place-items:center;padding:20px}
+.gate .box{width:min(360px,100%);text-align:center}
+.gate h2{margin:0 0 6px;font-size:19px}
+.gate p{color:var(--muted);font-size:13px;margin:0 0 18px}
+
+/* ---------- 移动端 ---------- */
+@media(max-width:860px){
+  .rail{display:none}
+  .wrap{padding:12px}
+  .g4{grid-template-columns:repeat(2,1fr)}
+  .g3{grid-template-columns:repeat(2,1fr)}
+  .g2{grid-template-columns:1fr}
+  .kpi .vl{font-size:21px}
+  .tabbar{
+    display:flex;flex:0 0 auto;background:var(--bg2);border-top:1px solid var(--line);
+    padding-bottom:env(safe-area-inset-bottom);
+  }
+  .tabbar button{flex:1;padding:8px 2px 7px;display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--dim);font-size:10.5px}
+  .tabbar button svg{width:20px;height:20px}
+  .tabbar button.active{color:var(--brand)}
+  .main.chatmode{overflow:hidden}
+  .bubble{max-width:88%}
+  .topbar{padding:8px 12px;padding-top:calc(8px + env(safe-area-inset-top))}
+  .logo small{display:none}
+  .chat-head{padding:8px 12px}
+  .chat-tools{padding:8px 12px;gap:11px}
+  .msgs{padding:12px}
+}
+@media(max-width:560px){
+  /* 窄屏通道卡改单列，避免名称和状态标签互相挤压导致断行 */
+  #channels,#cred-list{grid-template-columns:1fr}
+  .ch .hd{flex-wrap:nowrap}
+  .ch .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tbl .ell{max-width:120px}
+}
+@media(max-width:400px){ .g4,.g3{grid-template-columns:1fr 1fr} .pill.hide-xs{display:none} }
 </style>
 </head>
 <body>
+<div class="app">
+  <header class="topbar">
+    <div class="logo"><div class="mark">IR</div><div>IRmAPI<small>多通道网关控制台</small></div></div>
+    <div class="sp"></div>
+    <span class="pill hide-xs" id="ver-pill">v–</span>
+    <span class="pill"><i class="dot" id="run-dot"></i><span id="run-text">连接中</span></span>
+    <button class="iconbtn" onclick="openSessions()" title="会话列表" aria-label="会话列表">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M3 12h18M3 18h12"/></svg>
+    </button>
+    <button class="iconbtn" onclick="refreshAll(true)" title="刷新" aria-label="刷新状态">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>
+    </button>
+  </header>
 
-<div id="gate" class="gate hidden">
+  <div class="body">
+    <nav class="rail" id="rail"></nav>
+    <main class="main" id="main">
+
+      <!-- 概览 -->
+      <section id="v-overview">
+        <div class="wrap">
+          <div class="grid g4" style="margin-bottom:14px">
+            <div class="kpi"><div class="lb">运行时长</div><div class="vl" id="k-uptime">–</div><div class="ex" id="k-bind">–</div></div>
+            <div class="kpi"><div class="lb">请求总数</div><div class="vl" id="k-total">0</div><div class="ex" id="k-sf">成功 0 · 失败 0</div></div>
+            <div class="kpi"><div class="lb">成功率</div><div class="vl" id="k-rate">–</div><div class="ex" id="k-lat">平均延迟 –</div></div>
+            <div class="kpi"><div class="lb">Token 用量</div><div class="vl" id="k-tok">0</div><div class="ex" id="k-tokx">输入 0 · 输出 0</div></div>
+          </div>
+
+          <div class="card">
+            <h3>通道状态</h3>
+            <div class="sub">每个通道独立计费与冷却；点「自检」会真发一句话验证凭据是否可用</div>
+            <div class="grid g3" id="channels"></div>
+          </div>
+
+          <div class="grid g2">
+            <div class="card">
+              <h3>安全策略</h3>
+              <div class="sub">当前生效的防护配置</div>
+              <div id="security"></div>
+            </div>
+            <div class="card">
+              <h3>可用模型</h3>
+              <div class="sub">按真实路由归属通道，灰色表示当前不可用</div>
+              <div id="model-list"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="row" style="justify-content:space-between;margin-bottom:8px">
+              <div><h3 style="margin:0">最近请求</h3></div>
+              <button class="btn mini ghost" onclick="resetStats()">清零指标</button>
+            </div>
+            <div style="overflow-x:auto"><table class="tbl" id="recent"></table></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 对话 -->
+      <section id="v-chat" class="hidden" style="height:100%">
+        <div class="chat">
+          <div class="chat-head">
+            <select id="c-model" onchange="onModelChange()"></select>
+            <input type="text" id="c-custom" class="hidden" placeholder="自定义模型名，如 doubao-seed-1-6" style="flex:1 1 140px;width:auto;padding:8px 11px;font-size:13px">
+            <button class="btn mini ghost" onclick="newSession()">新对话</button>
+          </div>
+          <div class="chat-tools">
+            <label class="switch"><input type="checkbox" id="c-stream" checked><span class="track"></span>流式</label>
+            <span class="row" style="gap:7px">温度 <input type="range" id="c-temp" min="0" max="2" step="0.1" value="0.7"><b id="c-temp-v" style="color:var(--text)">0.7</b></span>
+            <button class="btn mini ghost" onclick="toggleSys()">系统提示词</button>
+            <span class="sp" style="flex:1"></span>
+            <span id="c-stat" style="color:var(--dim)"></span>
+          </div>
+          <div id="sys-wrap" class="hidden" style="padding:9px 14px;border-bottom:1px solid var(--line);background:var(--bg2)">
+            <input type="text" id="c-system" placeholder="系统提示词（可选），例如：你是一个简洁的助手">
+          </div>
+          <div class="banner hidden" id="cool-banner">
+            <span>⚠️ <b id="cool-name">通道</b> 正在限流冷却，剩余 <b id="cool-left">0</b> 秒 —— 期间发出去也会被上游拒绝</span>
+            <button class="btn mini ghost" onclick="clearCooldown()">我已确认恢复</button>
+          </div>
+          <div class="msgs" id="msgs"></div>
+          <div class="composer">
+            <div class="in">
+              <textarea id="c-input" rows="1" placeholder="输入消息，Enter 发送 / Shift+Enter 换行"></textarea>
+              <button class="sendbtn" id="c-send" onclick="onSendClick()" aria-label="发送">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>
+              </button>
+            </div>
+            <div class="chips" id="chips"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 凭据 -->
+      <section id="v-creds" class="hidden">
+        <div class="wrap">
+          <div class="card">
+            <h3>填写凭据</h3>
+            <div class="sub">直接粘贴，保存后立刻生效，不用改文件、不用重启</div>
+            <label class="fl">配置项</label>
+            <select id="e-key"></select>
+            <div id="e-hint" style="color:var(--blue);font-size:12px;margin:8px 0"></div>
+            <label class="fl">内容</label>
+            <textarea id="e-val" placeholder="粘贴 Cookie / Key"></textarea>
+            <div class="row" style="margin-top:10px">
+              <button class="btn primary" onclick="saveEnv()">保存并生效</button>
+              <button class="btn ghost" onclick="document.getElementById('e-val').value=''">清空</button>
+              <span id="e-msg" style="font-size:12.5px;color:var(--muted)"></span>
+            </div>
+          </div>
+          <div class="card">
+            <h3>凭据状态</h3>
+            <div class="sub">只显示掩码，不回显完整凭据</div>
+            <div class="grid g2" id="cred-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 日志 -->
+      <section id="v-logs" class="hidden">
+        <div class="wrap">
+          <div class="card">
+            <div class="row" style="justify-content:space-between;margin-bottom:10px">
+              <div><h3 style="margin:0">运行日志</h3><div class="sub" style="margin:0">内存环形缓冲，含凭据的行会自动截断</div></div>
+              <div class="row" style="gap:8px">
+                <select id="l-level" style="width:auto;padding:6px 30px 6px 10px;font-size:12.5px" onchange="loadLogs()">
+                  <option value="">全部</option><option value="WARNING">WARNING</option><option value="ERROR">ERROR</option><option value="INFO">INFO</option>
+                </select>
+                <label class="switch"><input type="checkbox" id="l-auto" checked><span class="track"></span>自动</label>
+                <button class="btn mini ghost" onclick="loadLogs()">刷新</button>
+              </div>
+            </div>
+            <div id="logs"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 接入 -->
+      <section id="v-docs" class="hidden">
+        <div class="wrap">
+          <div class="card">
+            <h3>接入地址</h3>
+            <div class="sub">任何支持自定义 base_url 的客户端都能连</div>
+            <div class="kv"><div class="k">Base URL</div><div class="v"><code id="d-base">–</code></div></div>
+            <div class="kv"><div class="k">API Key</div><div class="v">.env 里 <code>AUTHORIZATION</code> 的值</div></div>
+            <div class="kv"><div class="k">模型名</div><div class="v"><code>doubao-web</code>（网页版反代）</div></div>
+          </div>
+          <div class="card">
+            <h3>curl</h3>
+            <div class="codebox"><pre id="s-curl"></pre><button class="copy" onclick="copyEl('s-curl')">复制</button></div>
+          </div>
+          <div class="grid g2">
+            <div class="card"><h3>Python</h3><div class="codebox"><pre id="s-py"></pre><button class="copy" onclick="copyEl('s-py')">复制</button></div></div>
+            <div class="card"><h3>Node.js</h3><div class="codebox"><pre id="s-js"></pre><button class="copy" onclick="copyEl('s-js')">复制</button></div></div>
+          </div>
+          <div class="card">
+            <h3>常见错误对照</h3>
+            <div class="kv"><div class="k">401</div><div class="v">Key 不对。客户端要用 <code>AUTHORIZATION</code> 的值，不是 Cookie</div></div>
+            <div class="kv"><div class="k">429 限流</div><div class="v">网关侧每分钟配额用满，等 Retry-After 秒数</div></div>
+            <div class="kv"><div class="k">429 冷却</div><div class="v">上游账号被风控（710022002），等冷却结束，别反复重试</div></div>
+            <div class="kv"><div class="k">502 无内容</div><div class="v">上游返回成功但没文本，多为风控静默拦截或协议改版</div></div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+  <nav class="tabbar" id="tabbar"></nav>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+<div class="gate hidden" id="gate">
   <div class="box">
-    <div class="logo" style="margin:0 auto"><span class="t">IRm</span></div>
-    <h2>控制台已加密</h2>
-    <p>该实例设置了 CONSOLE_KEY，请输入口令访问</p>
-    <input id="gate-input" type="password" placeholder="控制台口令" autocomplete="off">
-    <div class="err" id="gate-err"></div>
-    <button class="btn primary" style="width:100%;margin-top:10px" onclick="unlock()">进入控制台</button>
+    <h2>需要控制台口令</h2>
+    <p>服务端设置了 CONSOLE_KEY，请输入后继续</p>
+    <input type="password" id="gate-input" placeholder="控制台口令" style="text-align:center">
+    <div style="height:12px"></div>
+    <button class="btn primary" style="width:100%" onclick="unlock()">进入控制台</button>
+    <div id="gate-err" style="color:var(--red);font-size:12.5px;margin-top:10px"></div>
   </div>
 </div>
 
-<div class="layout">
-  <!-- 侧边栏 -->
-  <aside class="sidebar">
-    <div class="brand">
-      <div class="logo"><span class="t">IRm</span></div>
-      <div>
-        <div class="name">IRmAPI</div>
-        <div class="sub">多通道网关控制台</div>
-      </div>
-    </div>
-    <nav class="nav">
-      <button class="active" data-view="dash"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>概览</button>
-      <button data-view="creds"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>凭据</button>
-      <button data-view="play"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v6h-6"/></svg>调试</button>
-      <button data-view="doc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>说明</button>
-    </nav>
-  </aside>
-
-  <!-- 主内容 -->
-  <main class="main">
-    <div class="hdr">
-      <h1 id="view-title">概览</h1>
-      <span class="dot" id="run-dot"></span>
-      <span class="statusline" id="run-line">加载中…</span>
-      <span class="pill" id="uptime-pill"></span>
-    </div>
-
-    <!-- 概览 -->
-    <section id="view-dash">
-      <div class="grid g-stats" style="margin-bottom:14px">
-        <div class="stat"><div class="k">运行时长</div><div class="v" id="s-uptime">–</div></div>
-        <div class="stat"><div class="k">累计请求</div><div class="v" id="s-total">–</div></div>
-        <div class="stat"><div class="k">成功率</div><div class="v" id="s-rate">–</div></div>
-        <div class="stat"><div class="k">启用通道</div><div class="v" id="s-ch">–</div></div>
-      </div>
-      <div class="card" style="margin-bottom:14px">
-        <h3>通道状态</h3>
-        <div class="sub">各上游通道配置情况，未配置的通道请求会自动报错</div>
-        <div class="grid g-ch" id="channels"></div>
-      </div>
-      <div class="card">
-        <h3>可用模型</h3>
-        <div class="sub">客户端 model 字段可按此填写</div>
-        <div class="models" id="models"></div>
-      </div>
-    </section>
-
-    <!-- 凭据 -->
-    <section id="view-creds" class="hidden">
-      <div class="card" style="margin-bottom:14px">
-        <h3>直接填写凭据</h3>
-        <div class="sub">粘贴进来点保存，自动写入 .env 并热生效，不用改文件、不用重启。手机上只需复制粘贴。</div>
-        <select id="env-key" style="width:100%;margin-top:14px;padding:10px;border-radius:10px;background:var(--panel2);border:1px solid var(--border);color:var(--text);font-size:13px">
-          <option value="DOUBAO_COOKIE_1">豆包 Cookie（完整串，含 sessionid / ttwid）</option>
-          <option value="DOUBAO_MS_TOKEN">豆包 msToken（报 400/403 风控时补）</option>
-          <option value="DEEPSEEK_COOKIE_1">DeepSeek Cookie</option>
-          <option value="QWEN_COOKIE_1">通义千问 Cookie</option>
-          <option value="ARK_API_KEY">火山方舟 API Key（官方）</option>
-          <option value="DEEPSEEK_API_KEY">DeepSeek 官方 Key</option>
-          <option value="QWEN_API_KEY">百炼 API Key（官方）</option>
-        </select>
-        <textarea id="env-val" rows="4" placeholder="Cookie 三种格式都行：Header String（sessionid=...; ttwid=...）、Netscape 导出文件、JSON 数组。直接粘，不用管引号"
-          style="width:100%;margin-top:10px;padding:10px;border-radius:10px;background:var(--panel2);border:1px solid var(--border);color:var(--text);font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.5;resize:vertical"></textarea>
-        <div style="display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap">
-          <button class="btn primary" onclick="saveEnv()">保存并生效</button>
-          <span id="env-msg" style="font-size:12px;color:var(--muted)"></span>
-        </div>
-      </div>
-      <div class="card" style="margin-bottom:14px">
-        <h3>凭据配置状态</h3>
-        <div class="sub">下面只显示掩码，不回显完整密钥。</div>
-      </div>
-      <div id="creds-list"></div>
-      <details>
-        <summary>如何获取豆包网页版 Cookie？</summary>
-        <div class="in">
-          1. 用电脑浏览器登录 <b>https://www.doubao.com/chat/</b><br>
-          2. 按 F12 打开开发者工具，切到「网络(Network)」面板<br>
-          3. 在豆包输入框随便发一句话<br>
-          4. 在请求列表找到 <code>completion</code> 请求，右键 → 复制 → <b>复制为 cURL (bash)</b><br>
-          5. 从 cURL 里找到 <code>--cookie '...'</code> 一段，把引号内整串填进 .env 的 <code>DOUBAO_COOKIE_1=</code>（推荐含 sessionid、ttwid、uid_tt）
-        </div>
-      </details>
-      <details>
-        <summary>遇到 400 / 403 / user invalid 怎么办？</summary>
-        <div class="in">
-          <b>400/403（风控）</b>：在浏览器任意一个 completion 请求的 URL 里复制真实的 <code>msToken</code> 和 <code>a_bogus</code>，填入 .env 的 <code>DOUBAO_MS_TOKEN=</code> 与 <code>DOUBAO_A_BOGUS=</code>。<br>
-          <b>user invalid</b>：Cookie 已过期，重新登录豆包并更新 .env。<br>
-          <b>仍不行</b>：换 IP，或改用官方方舟通道（ARK_API_KEY）兜底。
-        </div>
-      </details>
-      <details>
-        <summary>怎么配豆包官方 API（推荐，稳定）？</summary>
-        <div class="in">
-          1. 前往 <b>console.volcengine.com/ark</b> 注册并实名<br>
-          2. 开通需要的模型（lite 类每天有免费 token 额度）<br>
-          3. 创建 API Key，填入 .env 的 <code>ARK_API_KEY=</code><br>
-          4. 模型名以方舟控制台「模型列表」为准，填入 <code>ARK_MODEL=</code>
-        </div>
-      </details>
-      <details>
-        <summary>怎么配 DeepSeek（免费）？</summary>
-        <div class="in">
-          方式一（网页版，免 Key）：登录 <b>chat.deepseek.com</b>，F12 → 网络 → 发一句话 → 找 <code>chat/completions</code> 请求 → 复制为 cURL，取 <code>--cookie '...'</code> 整串填入 .env 的 <code>DEEPSEEK_COOKIE_1=</code>（会自动提取其中的 token）。<br>
-          方式二（网页版 Token）：登录后 F12 → 任意请求头里的 <code>Authorization: Bearer xxx</code>，把 xxx 填入 <code>DEEPSEEK_TOKEN=</code>。<br>
-          方式三（官方，按量计费）：在 <b>platform.deepseek.com</b> 创建 Key，填入 <code>DEEPSEEK_API_KEY=</code>（仅网页版不可用时的稳定兜底）。
-        </div>
-      </details>
-      <details>
-        <summary>怎么配通义千问 Qwen（免费额度）？</summary>
-        <div class="in">
-          1. 前往 <b>bailian.console.aliyun.com</b> 登录（支付宝/淘宝账号即可）<br>
-          2. 开通百炼，创建 <b>API-KEY</b>，填入 .env 的 <code>QWEN_API_KEY=</code><br>
-          3. 新用户赠送免费 token 额度，日常可用 <code>qwen-turbo</code> / <code>qwen-plus</code><br>
-          4. 客户端模型名填 <code>qwen-turbo</code> / <code>qwen-plus</code> / <code>qwen-max</code> / <code>qwen-long</code>
-        </div>
-      </details>
-    </section>
-
-    <!-- 调试 -->
-    <section id="view-play" class="hidden">
-      <div class="play">
-        <div class="pg-left">
-          <div class="card">
-            <div class="fld" style="margin-bottom:12px">
-              <label>模型</label>
-              <select id="pg-model"></select>
-            </div>
-            <div class="fld" style="margin-bottom:12px">
-              <label>系统提示词（可选）</label>
-              <textarea id="pg-system" placeholder="例如：你是一个简洁的助手"></textarea>
-            </div>
-            <div class="fld" style="margin-bottom:12px">
-              <label>温度：<span id="pg-temp-v">0.7</span></label>
-              <div class="slider-row">
-                <input type="range" id="pg-temp" min="0" max="1.5" step="0.05" value="0.7">
-                <span class="num" id="pg-temp-n">0.7</span>
-              </div>
-            </div>
-            <label class="toggle" style="margin-bottom:14px">
-              <input type="checkbox" id="pg-stream" checked>
-              <span class="sw"></span> 流式输出
-            </label>
-            <button class="btn primary" id="pg-send" style="width:100%" onclick="sendPlay()">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>发送
-            </button>
-            <button class="btn ghost" style="width:100%;margin-top:8px" onclick="clearPlay()">清空对话</button>
-          </div>
-        </div>
-        <div class="pg-chat">
-          <div class="head">
-            <span>在线调试台</span>
-            <span class="t"><button class="btn ghost" style="padding:4px 12px;font-size:12px" onclick="copyLast()">复制回复</button></span>
-          </div>
-          <div class="msgs" id="pg-msgs">
-            <div class="msg assistant">在左侧选择模型并输入问题，这里会实时显示回复（支持流式）。调试走服务端凭据，不暴露密钥。</div>
-          </div>
-          <div class="quick">
-            <button onclick="setQ('用一句话介绍你自己')">自我介绍</button>
-            <button onclick="setQ('写一段邀请同事开会的通知')">写通知</button>
-            <button onclick="setQ('解释一下什么是 API 网关')">解释概念</button>
-          </div>
-          <div class="inputrow">
-            <input id="pg-input" type="text" placeholder="输入消息，回车发送…" autocomplete="off">
-            <button class="btn primary" id="pg-send" onclick="sendPlay()">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>
-            </button>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 说明 -->
-    <section id="view-doc" class="hidden">
-      <div class="doc">
-        <div class="card">
-          <h3>curl 快速测试</h3>
-          <div class="sub">把 <code>YOUR_KEY</code> 换成你的凭据（服务端授权码 / Cookie / sessionid 均可）</div>
-          <div class="codebox"><pre id="code-curl">curl -N http://127.0.0.1:5005/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer YOUR_KEY" \
-  -d '{"model":"doubao-web","messages":[{"role":"user","content":"你好"}],"stream":true}'</pre><button class="copy" onclick="copyText('code-curl')">复制</button></div>
-        </div>
-        <div class="grid g-two">
-          <div class="card">
-            <h3>Python（OpenAI SDK）</h3>
-            <div class="codebox"><pre id="code-py">from openai import OpenAI
-client = OpenAI(
-    api_key="YOUR_KEY",
-    base_url="http://127.0.0.1:5005/v1",
-)
-r = client.chat.completions.create(
-    model="doubao-web",
-    messages=[{"role":"user","content":"你好"}],
-)
-print(r.choices[0].message.content)</pre><button class="copy" onclick="copyText('code-py')">复制</button></div>
-          </div>
-          <div class="card">
-            <h3>认证两种模式</h3>
-            <div class="kv"><div class="k">客户端直传</div><div class="v">默认关闭；需 ALLOW_CLIENT_CREDENTIALS=1 才能在 Authorization 里直接传 Cookie</div></div>
-            <div class="kv"><div class="k">服务端账号池</div><div class="v">.env 设 AUTHORIZATION=你的授权码，客户端用授权码当 Key，网关自动从账号池轮询</div></div>
-            <div class="kv"><div class="k">模型路由</div><div class="v">doubao-web / doubao-free → 网页版；doubao-*（配了 ARK key）→ 方舟；deepseek-* / kimi-* → 兼容上游；其它 → 默认网页版</div></div>
-          </div>
-        </div>
-      </div>
-    </section>
-  </main>
+<div class="drawer hidden" id="drawer">
+  <div class="panel">
+    <div class="hd"><b style="flex:1">会话</b><button class="btn mini primary" onclick="newSession()">新建</button><button class="iconbtn" onclick="closeSessions()" aria-label="关闭会话列表">✕</button></div>
+    <div class="list" id="sess-list"></div>
+  </div>
+  <div class="mask" onclick="closeSessions()"></div>
 </div>
 
 <script>
-/* ---------- 状态 ---------- */
-const $=s=>document.querySelector(s), $$=s=>document.querySelectorAll(s);
-let KEY=localStorage.getItem('irm_key')||'';
-let MODELS=[], PLAY_HIST=[], PLAY_BUF='';
+"use strict";
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
-/* ---------- 导航 ---------- */
-function showView(name){
-  const b=[...document.querySelectorAll('.nav button')].find(x=>x.dataset.view===name);
-  if(!b) return;
-  $$('.nav button').forEach(x=>x.classList.remove('active'));
-  b.classList.add('active');
-  $$('.main section').forEach(s=>s.classList.add('hidden'));
-  $('#view-'+name).classList.remove('hidden');
-  $('#view-title').textContent=b.textContent.trim();
-  if(name==='creds') loadCreds();
+const NAV = [
+  ['overview','概览','M3 12h4l3 8 4-16 3 8h4'],
+  ['chat','对话','M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'],
+  ['creds','凭据','M12 2 4 6v6c0 5 3.4 8.9 8 10 4.6-1.1 8-5 8-10V6z'],
+  ['logs','日志','M4 4h16v16H4zM8 9h8M8 13h8M8 17h5'],
+  ['docs','接入','M4 19.5A2.5 2.5 0 0 1 6.5 17H20M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z'],
+];
+const CH_NAME = {doubao_web:'豆包网页版',doubao_ark:'豆包方舟',openai_compat:'兼容上游',deepseek_web:'DeepSeek',qwen_api:'通义千问'};
+const KEY_HINT = {
+  DOUBAO_COOKIE_1:'豆包完整 Cookie。Header String / Netscape 导出 / JSON 数组三种格式都能直接粘，会自动归一化',
+  DOUBAO_COOKIE_2:'第二个豆包账号，多账号轮询用',
+  DOUBAO_COOKIE_3:'第三个豆包账号',
+  DOUBAO_MS_TOKEN:'浏览器抓包里的真实 msToken。假签名被风控时填这个',
+  DOUBAO_A_BOGUS:'浏览器抓包里的真实 a_bogus 签名',
+  DOUBAO_DEVICE_ID:'浏览器里的真实 device_id（19 位数字）。留空则本机生成并长期复用',
+  DOUBAO_WEB_ID:'浏览器里的真实 web_id（19 位数字）',
+  DOUBAO_FP:'浏览器里的真实 fp 指纹串',
+  DOUBAO_SESSIONIDS:'只有 sessionid 时的兜底，逗号分隔',
+  ARK_API_KEY:'火山方舟官方 API Key（稳定，有免费额度）',
+  ARK_MODEL:'方舟模型 ID / 接入点 ID',
+  DEEPSEEK_COOKIE_1:'DeepSeek 网页版完整 Cookie',
+  DEEPSEEK_TOKEN:'DeepSeek 网页版 Bearer Token',
+  DEEPSEEK_API_KEY:'DeepSeek 官方 API Key',
+  QWEN_COOKIE_1:'通义千问网页版 Cookie',
+  QWEN_API_KEY:'阿里云百炼 API Key',
+  COMPAT_BASE_URL:'兼容上游地址，如 https://api.moonshot.cn/v1',
+  COMPAT_API_KEY:'兼容上游 API Key',
+  COMPAT_MODEL:'兼容上游默认模型名',
+  AUTHORIZATION:'客户端调用网关用的授权码，多个用逗号分隔',
+  ALLOW_WEB_PROVIDERS:'1 = 启用网页版反代通道',
+  ALLOW_CLIENT_CREDENTIALS:'1 = 允许客户端直传凭据（不推荐）',
+  RATE_LIMIT_RPM:'每客户端每分钟请求上限，0 = 不限',
+  MAX_CONCURRENT:'上游并发上限，0 = 不限',
+};
+const KEY_GROUP = {
+  '豆包网页版':['DOUBAO_COOKIE_1','DOUBAO_COOKIE_2','DOUBAO_COOKIE_3','DOUBAO_SESSIONIDS','DOUBAO_MS_TOKEN','DOUBAO_A_BOGUS','DOUBAO_DEVICE_ID','DOUBAO_WEB_ID','DOUBAO_FP'],
+  '豆包方舟':['ARK_API_KEY','ARK_MODEL'],
+  'DeepSeek':['DEEPSEEK_COOKIE_1','DEEPSEEK_TOKEN','DEEPSEEK_API_KEY'],
+  '通义千问':['QWEN_COOKIE_1','QWEN_API_KEY'],
+  '兼容上游':['COMPAT_BASE_URL','COMPAT_API_KEY','COMPAT_MODEL'],
+  '网关安全':['AUTHORIZATION','ALLOW_WEB_PROVIDERS','ALLOW_CLIENT_CREDENTIALS','RATE_LIMIT_RPM','MAX_CONCURRENT'],
+};
+
+let KEY = localStorage.getItem('irm_key') || '';
+let STATUS = null, VIEW = 'overview';
+let SESSIONS = [], ACTIVE = '';
+let CTRL = null, STREAMING = false;
+let COOL = {channel:'', left:0, reason:''};
+let pollTimer = null, coolTimer = null;
+
+/* ---------- 基础设施 ---------- */
+function toast(msg, type){
+  const el = document.createElement('div');
+  el.className = 'toast ' + (type || '');
+  el.textContent = msg;
+  $('#toasts').appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .25s'; }, 2200);
+  setTimeout(() => el.remove(), 2500);
 }
-$$('.nav button').forEach(b=>b.onclick=()=>{
-  showView(b.dataset.view);
-  try{ history.replaceState(null,'','#'+b.dataset.view); }catch(e){}
-});
-
-/* ---------- 请求封装 ---------- */
-async function api(path,opt={}){
-  const h=Object.assign({'Content-Type':'application/json'},opt.headers||{});
-  if(KEY) h['X-Console-Key']=KEY;
-  const r=await fetch(path,Object.assign({},opt,{headers:h}));
-  if(r.status===401 && !KEY){
-    $('#gate').classList.remove('hidden'); $('#gate-input').focus();
-    throw new Error('need-key');
-  }
+async function api(path, opt){
+  opt = opt || {};
+  const h = Object.assign({'Content-Type':'application/json'}, opt.headers || {});
+  if (KEY) h['X-Console-Key'] = KEY;
+  const r = await fetch(path, Object.assign({}, opt, {headers:h}));
+  if (r.status === 401 && !KEY){ $('#gate').classList.remove('hidden'); throw new Error('need-key'); }
   return r;
 }
 async function unlock(){
-  KEY=$('#gate-input').value.trim();
-  localStorage.setItem('irm_key',KEY);
+  KEY = $('#gate-input').value.trim();
+  localStorage.setItem('irm_key', KEY);
   try{
-    await api('/api/status'); $('#gate').classList.add('hidden'); $('#gate-err').textContent=''; loadStatus();
-  }catch(e){ $('#gate-err').textContent='口令错误，请重试'; localStorage.removeItem('irm_key'); KEY=''; }
+    const r = await fetch('/api/status', {headers:{'X-Console-Key':KEY}});
+    if (!r.ok) throw new Error('bad');
+    $('#gate').classList.add('hidden'); $('#gate-err').textContent = '';
+    refreshAll(true);
+  }catch(e){
+    $('#gate-err').textContent = '口令错误，请重试';
+    localStorage.removeItem('irm_key'); KEY = '';
+  }
 }
-$('#gate-input').addEventListener('keydown',e=>{if(e.key==='Enter')unlock()});
+$('#gate-input').addEventListener('keydown', e => { if (e.key === 'Enter') unlock(); });
 
-/* ---------- 概览 ---------- */
-async function loadStatus(){
-  let data;
-  try{ const r=await api('/api/status'); data=await r.json(); }
-  catch(e){ $('#run-line').textContent='状态获取失败'; return; }
-  if(data.console_key_set && !KEY){ $('#gate').classList.remove('hidden'); return; }
-  $('#run-dot').style.background='var(--green)';
-  $('#run-line').textContent=`${data.app.name} v${data.app.version} · ${data.channels.filter(c=>c.configured).length}/${data.channels.length} 通道已启用`;
-  $('#uptime-pill').textContent=`端口 ${data.app.port}`;
-  $('#uptime-pill').classList.add('on');
-  $('#s-uptime').textContent=fmtDur(data.stats.uptime_sec);
-  $('#s-total').textContent=data.stats.total;
-  $('#s-rate').textContent=data.stats.success_rate===null?'–':data.stats.success_rate+'%';
-  $('#s-ch').textContent=data.channels.filter(c=>c.configured).length+' / '+data.channels.length;
-  // 通道
-  $('#channels').innerHTML=data.channels.map(c=>`
-    <div class="ch ${c.configured?'on':'off'}">
-      <div class="top">
-        <div class="ico">${icoFor(c.key)}</div>
-        <div class="nm">${c.name}</div>
-        <span class="st ${c.configured?'on':'off'}">${c.configured?'已启用':'未配置'}</span>
-      </div>
-      <div class="ds">${c.desc}</div>
-      ${c.detail?`<div class="dt">${c.detail}</div>`:''}
-    </div>`).join('');
-  // 模型
-  MODELS=data.models;
-  $('#models').innerHTML=data.models.map(m=>`<span class="chip"><i>model</i> ${m}</span>`).join('')||'<span style="color:var(--muted)">暂无模型</span>';
-  fillModels();
+function buildNav(){
+  $('#rail').innerHTML = NAV.map(([k,label,d]) =>
+    `<button data-v="${k}" onclick="go('${k}')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>${label}</button>`).join('');
+  $('#tabbar').innerHTML = NAV.map(([k,label,d]) =>
+    `<button data-v="${k}" onclick="go('${k}')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>${label}</button>`).join('');
+}
+function go(v){
+  VIEW = v;
+  document.querySelectorAll('[data-v]').forEach(b => b.classList.toggle('active', b.dataset.v === v));
+  NAV.forEach(([k]) => $('#v-' + k).classList.toggle('hidden', k !== v));
+  $('#main').classList.toggle('chatmode', v === 'chat');
+  $('#main').scrollTop = 0;
+  try{ history.replaceState(null, '', '#' + v); }catch(e){}
+  if (v === 'chat'){ renderChat(); scrollBottom(); }
+  if (v === 'logs') loadLogs();
+  if (v === 'creds') renderCreds();
+  if (v === 'docs') renderDocs();
 }
 
-function icoFor(k){
-  const s={doubao_web:'M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0z',doubao_ark:'M3 12 21 4l-7 16-2-7-3-3z',openai_compat:'M4 5h16M4 12h16M4 19h10'};
-  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px"><path d="${s[k]||s.openai_compat}"/></svg>`;
+/* ---------- Markdown（自带，无外部依赖） ---------- */
+function md(src){
+  const blocks = [];
+  let text = String(src || '').replace(/```([\w+-]*)\n?([\s\S]*?)```/g, (m, lang, code) => {
+    blocks.push('<pre><code>' + esc(code.replace(/\n$/, '')) + '</code></pre>');
+    return '\u0000B' + (blocks.length - 1) + '\u0000';
+  });
+  text = esc(text);
+  text = text.replace(/`([^`\n]+)`/g, (m, c) => '<code>' + c + '</code>');
+  text = text.replace(/^\s*###\s+(.+)$/gm, '<h3>$1</h3>')
+             .replace(/^\s*##\s+(.+)$/gm, '<h2>$1</h2>')
+             .replace(/^\s*#\s+(.+)$/gm, '<h1>$1</h1>')
+             .replace(/^\s*&gt;\s?(.+)$/gm, '<blockquote>$1</blockquote>')
+             .replace(/^\s*(?:---|\*\*\*)\s*$/gm, '<hr>');
+  text = text.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+             .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<i>$2</i>');
+  text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  // 列表
+  text = text.replace(/(?:^\s*[-*+]\s+.+$\n?)+/gm, m =>
+    '<ul>' + m.trim().split('\n').map(l => '<li>' + l.replace(/^\s*[-*+]\s+/, '') + '</li>').join('') + '</ul>');
+  text = text.replace(/(?:^\s*\d+[.)]\s+.+$\n?)+/gm, m =>
+    '<ol>' + m.trim().split('\n').map(l => '<li>' + l.replace(/^\s*\d+[.)]\s+/, '') + '</li>').join('') + '</ol>');
+  // 表格
+  text = text.replace(/(^\|.+\|$\n^\|[\s:|-]+\|$\n(?:^\|.*\|$\n?)+)/gm, m => {
+    const rows = m.trim().split('\n').filter((r,i) => i !== 1);
+    const cell = (r, tag) => r.split('|').slice(1, -1).map(c => `<${tag}>${c.trim()}</${tag}>`).join('');
+    return '<table><thead><tr>' + cell(rows[0], 'th') + '</tr></thead><tbody>' +
+      rows.slice(1).map(r => '<tr>' + cell(r, 'td') + '</tr>').join('') + '</tbody></table>';
+  });
+  text = text.split(/\n{2,}/).map(p => {
+    const t = p.trim();
+    if (!t) return '';
+    if (/^<(h\d|ul|ol|pre|blockquote|table|hr)/.test(t) || t.startsWith('\u0000B')) return t;
+    return '<p>' + t.replace(/\n/g, '<br>') + '</p>';
+  }).join('');
+  return text.replace(/\u0000B(\d+)\u0000/g, (m, i) => blocks[+i]);
+}
+
+/* ---------- 状态刷新 ---------- */
+async function refreshAll(manual){
+  try{
+    const r = await api('/api/status');
+    if (r.status === 401){ $('#gate').classList.remove('hidden'); return; }
+    STATUS = await r.json();
+    $('#run-dot').className = 'dot on';
+    $('#run-text').textContent = '运行中';
+    $('#ver-pill').textContent = 'v' + STATUS.app.version + ' · :' + STATUS.app.port;
+    renderOverview(); fillModels(); renderCreds(); syncCooldown();
+    if (manual) toast('已刷新', 'ok');
+  }catch(e){
+    if (String(e.message) === 'need-key') return;
+    $('#run-dot').className = 'dot err';
+    $('#run-text').textContent = '连接失败';
+  }
 }
 function fmtDur(s){
-  if(s<60)return s+' 秒'; if(s<3600)return Math.floor(s/60)+' 分';
-  const h=Math.floor(s/3600); return h+' 小时 '+(Math.floor(s%3600/60))+' 分';
+  if (s < 60) return s + '秒';
+  if (s < 3600) return Math.floor(s/60) + '分' + (s%60) + '秒';
+  return Math.floor(s/3600) + '时' + Math.floor(s%3600/60) + '分';
+}
+function fmtNum(n){ return n >= 10000 ? (n/1000).toFixed(1) + 'k' : String(n); }
+
+function renderOverview(){
+  if (!STATUS) return;
+  const st = STATUS.stats, sec = STATUS.security;
+  $('#k-uptime').textContent = fmtDur(st.uptime_sec);
+  $('#k-bind').textContent = sec.bind_local_only ? '仅本机可访问' : '已对外监听 ' + STATUS.app.host;
+  $('#k-total').textContent = st.total;
+  $('#k-sf').textContent = `成功 ${st.success} · 失败 ${st.fail}`;
+  $('#k-rate').textContent = st.success_rate === null ? '–' : st.success_rate + '%';
+  $('#k-lat').textContent = st.latency.avg === null ? '平均延迟 –' : `平均 ${st.latency.avg}s · P95 ${st.latency.p95}s`;
+  $('#k-tok').textContent = fmtNum(st.tokens.total);
+  $('#k-tokx').textContent = `输入 ${fmtNum(st.tokens.prompt)} · 输出 ${fmtNum(st.tokens.completion)}`;
+
+  $('#channels').innerHTML = STATUS.channels.map(c => {
+    const cool = c.cooldown_sec > 0;
+    return `<div class="ch ${cool ? 'cool' : (c.configured ? 'on' : '')}">
+      <div class="hd"><span class="dot ${cool ? 'warn' : (c.configured ? 'on' : '')}"></span>
+        <span class="nm">${esc(c.name)}</span>
+        <span class="tag ${cool ? 'warn' : (c.configured ? 'ok' : 'no')}">${cool ? '冷却 ' + c.cooldown_sec + 's' : (c.configured ? '已启用' : '未配置')}</span></div>
+      <div class="ds">${esc(c.desc)}</div>
+      ${c.detail ? `<div class="dt">${esc(c.detail)}</div>` : ''}
+      ${cool ? `<div class="ds" style="color:var(--amber)">${esc(c.cooldown_reason)}</div>` : ''}
+      ${c.configured ? `<button class="btn mini ghost" style="align-self:flex-start" onclick="testChannel('${esc(c.key)}',this)">自检</button>` : ''}
+    </div>`;
+  }).join('');
+
+  $('#security').innerHTML = [
+    ['鉴权', '仅授权码' + (sec.allow_client_credentials ? ' + 允许客户端直传' : '')],
+    ['限流', sec.rate_limit_rpm > 0 ? sec.rate_limit_rpm + ' 次/分钟/客户端' : '未限制'],
+    ['上游并发', sec.max_concurrent > 0 ? sec.max_concurrent : '不限制'],
+    ['网页版反代', sec.allow_web_providers ? '已开启' : '关闭'],
+    ['监听范围', sec.bind_local_only ? '仅 127.0.0.1（安全）' : '对外监听，注意风险'],
+  ].map(([k,v]) => `<div class="kv"><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`).join('');
+
+  $('#model-list').innerHTML = (STATUS.model_catalog || []).map(m =>
+    `<div class="kv"><div class="k" style="flex:0 0 auto"><code>${esc(m.id)}</code></div>
+     <div class="v" style="text-align:right">${m.available
+       ? `<span class="tag ok">${esc(CH_NAME[m.channel] || m.channel)}</span>`
+       : `<span class="tag no" title="${esc(m.reason)}">不可用</span>`}</div></div>`).join('')
+    || '<div class="empty">暂无可用模型，先去「凭据」页配置</div>';
+
+  const rows = st.recent || [];
+  $('#recent').innerHTML = rows.length
+    ? '<thead><tr><th>时间</th><th>模型</th><th>结果</th><th>耗时</th><th>首字</th><th>Token</th></tr></thead><tbody>' +
+      rows.map(r => `<tr>
+        <td>${new Date(r.time*1000).toLocaleTimeString('zh-CN',{hour12:false})}</td>
+        <td class="ell">${esc(r.model)}</td>
+        <td>${r.ok ? '<span class="tag ok">成功</span>' : `<span class="tag err" title="${esc(r.error)}">失败</span>`}</td>
+        <td>${r.latency != null ? r.latency + 's' : '–'}</td>
+        <td>${r.ttft != null ? r.ttft + 's' : '–'}</td>
+        <td>${r.prompt_tokens + r.completion_tokens}</td></tr>`).join('') + '</tbody>'
+    : '<tbody><tr><td class="empty">还没有请求记录</td></tr></tbody>';
 }
 
-/* ---------- 凭据 ---------- */
-async function loadCreds(){
-  const r=await api('/api/status'); const data=await r.json();
-  const ch=data.channels||[];
-  const c=(i)=>({cfg:ch[i]&&ch[i].configured, det:ch[i]?ch[i].detail:'', mask:(ch[i]&&ch[i].masked||[])});
-  const a=c(0), b=c(1), o=c(2), d=c(3), q=c(4);
-  const items=[
-    {n:'豆包网页版 Cookie', d:a.cfg?'ok':'no', badge:a.cfg?'已配置':'未配置',
-     val:a.det+(a.mask.length?(' → '+a.mask.join(', ')):''),
-     hint:'.env → DOUBAO_COOKIE_1（完整 Cookie，推荐）或 DOUBAO_SESSIONIDS',
-     login:'doubao_login'},
-    {n:'豆包火山方舟 Key', d:b.cfg?'ok':'no', badge:b.cfg?'已配置':'未配置',
-     val:b.det||'', hint:'.env → ARK_API_KEY（官方，稳定有免费额度）'},
-    {n:'通用兼容上游', d:o.cfg?'ok':'no', badge:o.cfg?'已配置':'未配置',
-     val:o.det||'', hint:'.env → COMPAT_BASE_URL / COMPAT_API_KEY（Kimi / GLM / Ollama 等）'},
-    {n:'DeepSeek 网页版', d:d.cfg?'ok':'no', badge:d.cfg?'已配置':'未配置',
-     val:d.det||'', hint:'.env → DEEPSEEK_COOKIE_1（免 Key）或 DEEPSEEK_TOKEN，官方 Key 可选 DEEPSEEK_API_KEY',
-     login:'deepseek_login'},
-    {n:'通义千问（网页版/百炼）', d:q.cfg?'ok':'no', badge:q.cfg?'已配置':'未配置',
-     val:q.det||'', hint:'.env → QWEN_COOKIE_1（网页版免 Key）或 QWEN_API_KEY（百炼，官方免费额度）',
-     login:'qwen_login'},
-  ];
-  $('#creds-list').innerHTML=items.map(x=>`
-    <div class="cred">
-      <div class="ico">${icoFor(x.d==='ok'?'doubao_ark':'openai_compat')}</div>
-      <div class="bd">
-        <div class="nm">${x.n} <span class="badge ${x.d==='ok'?'ok':'no'}">${x.badge}</span></div>
-        <div class="val">${x.val||'（未配置）'}</div>
-        <div class="val" style="color:var(--blue)">${x.hint}</div>
-        ${x.login?`<button class="btn primary mini" style="margin-top:8px" onclick="loginChannel('${x.login}','${x.n}')">一键登录${x.n}（桌面版）</button>`:''}
-      </div>
-    </div>`).join('');
-}
-async function saveEnv(){
-  const key=$('#env-key').value;
-  const v=$('#env-val').value.trim();
-  const msg=$('#env-msg');
-  if(!v){ msg.textContent='先粘贴内容再保存'; msg.style.color='var(--red)'; return; }
-  msg.textContent='保存中…'; msg.style.color='var(--muted)';
+async function testChannel(key, btn){
+  const model = (STATUS.model_catalog || []).find(m => m.channel === key && m.available);
+  if (!model){ toast('该通道当前没有可用模型', 'err'); return; }
+  const old = btn.textContent; btn.disabled = true; btn.innerHTML = '<span class="spin"></span>';
   try{
-    const r=await api('/api/env',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:key,value:v})});
-    const d=await r.json();
-    if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
-    msg.textContent='已保存并热生效'; msg.style.color='var(--green)';
-    $('#env-val').value='';
-    loadStatus(); loadCreds();
-  }catch(e){
-    msg.textContent='失败：'+e.message; msg.style.color='var(--red)';
-  }
+    const r = await api('/api/test', {method:'POST', body:JSON.stringify({model:model.id})});
+    const d = await r.json();
+    toast((d.ok ? '✓ ' : '✕ ') + d.message, d.ok ? 'ok' : 'err');
+  }catch(e){ toast('自检失败：' + e.message, 'err'); }
+  finally{ btn.disabled = false; btn.textContent = old; }
+}
+async function resetStats(){
+  await api('/api/stats/reset', {method:'POST'});
+  toast('指标已清零', 'ok'); refreshAll();
 }
 
-async function loginChannel(method,label){
-  if(window.pywebview&&window.pywebview.api&&window.pywebview.api[method]){
-    try{
-      const msg=await window.pywebview.api[method]();
-      alert(msg); loadStatus(); loadCreds();
-    }catch(e){ alert('登录失败：'+e); }
-  }else{
-    alert('「一键登录'+label+'」需要在桌面版（exe）里使用。\n\n当前是浏览器访问，请按下方教程手动抓 Cookie；或运行桌面版后点击本按钮，即可在软件里直接登录、自动抓 Cookie。');
-  }
-}
-
-/* ---------- Playground ---------- */
+/* ---------- 模型选择 ---------- */
 function fillModels(){
-  const sel=$('#pg-model');
-  sel.innerHTML=MODELS.map(m=>`<option value="${m}">${m}</option>`).join('')||'<option>doubao-web</option>';
+  if (!STATUS) return;
+  const sel = $('#c-model');
+  const prev = sel.value;
+  const cat = STATUS.model_catalog || [];
+  const groups = {};
+  cat.forEach(m => { (groups[m.channel] = groups[m.channel] || []).push(m); });
+  let html = '';
+  Object.keys(groups).forEach(ch => {
+    html += `<optgroup label="${esc(CH_NAME[ch] || ch)}">`;
+    groups[ch].forEach(m => {
+      const suffix = m.available ? '' : (m.cooldown_sec ? `（冷却 ${m.cooldown_sec}s）` : '（未配置）');
+      html += `<option value="${esc(m.id)}"${m.available ? '' : ' disabled'}>${esc(m.id)}${suffix}</option>`;
+    });
+    html += '</optgroup>';
+  });
+  html += '<optgroup label="其它"><option value="__custom">自定义模型名…</option></optgroup>';
+  sel.innerHTML = html;
+  const want = prev && [...sel.options].some(o => o.value === prev && !o.disabled) ? prev
+    : (cat.find(m => m.available) || {}).id;
+  if (want) sel.value = want;
+  onModelChange();
 }
-$('#pg-temp').oninput=()=>{$('#pg-temp-v').textContent=(+$('#pg-temp').value).toFixed(2)};
-function setQ(t){ addMsg('user',t); autoSend(t); }
-$('#pg-input').addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendPlay();} });
-function sendPlay(){
-  const v=$('#pg-input').value.trim(); if(!v)return;
-  $('#pg-input').value=''; addMsg('user',v); autoSend(v);
+function onModelChange(){
+  const custom = $('#c-model').value === '__custom';
+  $('#c-custom').classList.toggle('hidden', !custom);
+  if (custom) $('#c-custom').focus();
+  updateChatStat();
 }
-function addMsg(role,text){
-  const box=$('#pg-msgs');
-  const div=document.createElement('div');
-  div.className='msg '+role;
-  if(role==='assistant'||role==='err') div.innerHTML=`<div class="who">${role==='err'?'错误':'IRmAPI'}</div><span></span>`;
-  box.appendChild(div); box.scrollTop=box.scrollHeight;
-  const span=div.querySelector('span');
-  let full='';
-  return {div,set(t){span.textContent=t;full=t;box.scrollTop=box.scrollHeight;},
-          append(t){span.textContent+=t;full+=t;box.scrollTop=box.scrollHeight;},
-          get(){return full;}};
+function currentModel(){
+  const v = $('#c-model').value;
+  return v === '__custom' ? ($('#c-custom').value.trim() || 'doubao-web') : v;
 }
-async function autoSend(userText){
-  const model=$('#pg-model').value;
-  const stream=$('#pg-stream').checked;
-  const sys=$('#pg-system').value.trim();
-  const out=addMsg('assistant','');
-  out.div.querySelector('.who').innerHTML='IRmAPI <span class="spin" style="vertical-align:-2px"></span>';
-  const msgs=[];
-  if(sys) msgs.push({role:'system',content:sys});
-  PLAY_HIST.forEach(m=>msgs.push(m));
-  msgs.push({role:'user',content:userText});
-  PLAY_HIST.push({role:'user',content:userText});
-  const btn=$('#pg-send'); btn.disabled=true; btn.innerHTML='<span class="spin"></span> 生成中…';
+function updateChatStat(){
+  if (!STATUS) return;
+  const m = (STATUS.model_catalog || []).find(x => x.id === currentModel());
+  const b = STATUS.stats.by_model[currentModel()];
+  $('#c-stat').textContent = b ? `本模型 ${b.total} 次 · ${fmtNum(b.tokens)} tok` : (m && !m.available ? '该模型当前不可用' : '');
+}
+
+/* ---------- 冷却 ---------- */
+function syncCooldown(){
+  if (!STATUS) return;
+  const h = STATUS.health || {};
+  const ch = Object.keys(h)[0];
+  if (ch){ COOL = {channel:ch, left:h[ch].remaining_sec, reason:h[ch].reason}; }
+  else { COOL = {channel:'', left:0, reason:''}; }
+  paintCooldown();
+}
+function paintCooldown(){
+  const on = COOL.left > 0;
+  $('#cool-banner').classList.toggle('hidden', !on);
+  if (on){
+    $('#cool-name').textContent = CH_NAME[COOL.channel] || COOL.channel;
+    $('#cool-left').textContent = COOL.left;
+  }
+  const btn = $('#c-send');
+  if (!STREAMING) btn.disabled = on;
+}
+function tickCooldown(){
+  if (COOL.left > 0){ COOL.left--; paintCooldown(); if (COOL.left === 0) refreshAll(); }
+}
+async function clearCooldown(){
+  await api('/api/health/clear', {method:'POST', body:JSON.stringify({channel:COOL.channel})});
+  COOL = {channel:'', left:0, reason:''}; paintCooldown();
+  toast('已解除冷却，先发一条试试', 'ok'); refreshAll();
+}
+
+/* ---------- 会话 ---------- */
+function loadSessions(){
+  try{ SESSIONS = JSON.parse(localStorage.getItem('irm_sessions') || '[]'); }catch(e){ SESSIONS = []; }
+  if (!Array.isArray(SESSIONS)) SESSIONS = [];
+  ACTIVE = localStorage.getItem('irm_active') || '';
+  if (!SESSIONS.length || !SESSIONS.find(s => s.id === ACTIVE)) newSession(true);
+}
+function saveSessions(){
   try{
-    const r=await api('/api/playground',{method:'POST',body:JSON.stringify({model,messages:msgs,stream,temperature:+$('#pg-temp').value})});
-    if(!r.ok){ const e=await r.json().catch(()=>({})); out.div.querySelector('.who').innerHTML='错误'; out.div.className='msg err'; out.div.querySelector('span').textContent=e.error?.message||('HTTP '+r.status); return; }
-    if(stream){
-      const reader=r.body.getReader(); const dec=new TextDecoder(); let buf='',done=false,full='';
-      while(!done){
-        const {value,done:d2}=await reader.read(); done=d2;
-        buf+=dec.decode(value||new Uint8Array(),{stream:!d2});
+    localStorage.setItem('irm_sessions', JSON.stringify(SESSIONS.slice(-30)));
+    localStorage.setItem('irm_active', ACTIVE);
+  }catch(e){}
+}
+function curSession(){ return SESSIONS.find(s => s.id === ACTIVE); }
+function newSession(silent){
+  const id = 's' + Date.now().toString(36);
+  SESSIONS.push({id, title:'新对话', msgs:[], at:Date.now()});
+  ACTIVE = id; saveSessions();
+  if (!silent){ renderChat(); renderSessList(); closeSessions(); toast('已新建对话'); }
+}
+function switchSession(id){ ACTIVE = id; saveSessions(); renderChat(); renderSessList(); closeSessions(); scrollBottom(); }
+function delSession(id, ev){
+  ev.stopPropagation();
+  SESSIONS = SESSIONS.filter(s => s.id !== id);
+  if (!SESSIONS.length) newSession(true);
+  else if (ACTIVE === id) ACTIVE = SESSIONS[SESSIONS.length-1].id;
+  saveSessions(); renderSessList(); renderChat();
+}
+function renderSessList(){
+  $('#sess-list').innerHTML = SESSIONS.slice().reverse().map(s =>
+    `<div class="sess ${s.id === ACTIVE ? 'active' : ''}" onclick="switchSession('${s.id}')">
+      <span class="t">${esc(s.title)}</span><span class="x" onclick="delSession('${s.id}',event)">✕</span></div>`).join('');
+}
+function openSessions(){ renderSessList(); $('#drawer').classList.remove('hidden'); }
+function closeSessions(){ $('#drawer').classList.add('hidden'); }
+
+/* ---------- 渲染对话 ---------- */
+function msgHTML(m, i){
+  if (m.role === 'user'){
+    return `<div class="msg user"><div class="av">我</div><div class="bubble">
+      <div class="content">${esc(m.content)}</div>
+      <div class="meta"><button onclick="copyMsg(${i})">复制</button></div></div></div>`;
+  }
+  if (m.role === 'error'){
+    return `<div class="msg err"><div class="av">!</div><div class="bubble">
+      <div class="content">${esc(m.content)}</div>
+      <div class="meta"><button onclick="retryLast()">重试</button><button onclick="copyMsg(${i})">复制</button></div></div></div>`;
+  }
+  const meta = [];
+  if (m.tokens) meta.push(m.tokens + ' tok');
+  if (m.latency != null) meta.push(m.latency + 's');
+  if (m.ttft != null) meta.push('首字 ' + m.ttft + 's');
+  if (m.stopped) meta.push('已停止');
+  return `<div class="msg bot"><div class="av">IR</div><div class="bubble">
+    <div class="content">${md(m.content)}${m.streaming ? '<span class="cursor"></span>' : ''}</div>
+    <div class="meta">${meta.map(x => `<span>${esc(x)}</span>`).join('')}
+      <button onclick="copyMsg(${i})">复制</button><button onclick="retryLast()">重新生成</button></div></div></div>`;
+}
+function renderChat(){
+  const s = curSession();
+  const box = $('#msgs');
+  if (!s || !s.msgs.length){
+    box.innerHTML = `<div class="empty">
+      <div style="font-size:15px;color:var(--muted);margin-bottom:6px">开始一段对话</div>
+      当前模型 <code>${esc(currentModel())}</code>，走服务端凭据，不暴露密钥</div>`;
+  } else {
+    box.innerHTML = s.msgs.map(msgHTML).join('');
+  }
+  renderChips(); updateChatStat(); paintCooldown();
+}
+function renderChips(){
+  const s = curSession();
+  $('#chips').innerHTML = (s && s.msgs.length) ? '' :
+    ['用一句话介绍你自己','写一条放假通知','解释什么是反向代理','把「你好」翻译成英文']
+      .map(t => `<button class="chip" onclick="quick('${esc(t)}')">${esc(t)}</button>`).join('');
+}
+function scrollBottom(){ const b = $('#msgs'); b.scrollTop = b.scrollHeight; }
+function quick(t){ $('#c-input').value = t; onSendClick(); }
+function copyMsg(i){
+  const s = curSession(); if (!s || !s.msgs[i]) return;
+  navigator.clipboard?.writeText(s.msgs[i].content).then(() => toast('已复制', 'ok'), () => toast('复制失败', 'err'));
+}
+function copyEl(id){
+  navigator.clipboard?.writeText(document.getElementById(id).textContent)
+    .then(() => toast('已复制', 'ok'), () => toast('复制失败', 'err'));
+}
+function toggleSys(){ $('#sys-wrap').classList.toggle('hidden'); }
+
+/* ---------- 发送 ---------- */
+function onSendClick(){ if (STREAMING) stopStream(); else send(); }
+function stopStream(){ if (CTRL) CTRL.abort(); }
+function setStreaming(on){
+  STREAMING = on;
+  const b = $('#c-send');
+  b.classList.toggle('stop', on);
+  b.disabled = on ? false : COOL.left > 0;
+  b.setAttribute('aria-label', on ? '停止生成' : '发送');
+  b.innerHTML = on
+    ? '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>'
+    : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>';
+}
+function retryLast(){
+  const s = curSession(); if (!s) return;
+  while (s.msgs.length && s.msgs[s.msgs.length-1].role !== 'user') s.msgs.pop();
+  if (!s.msgs.length){ renderChat(); return; }
+  const last = s.msgs.pop();
+  saveSessions(); renderChat();
+  $('#c-input').value = last.content; send();
+}
+async function send(){
+  const ta = $('#c-input');
+  const text = ta.value.trim();
+  if (!text || STREAMING) return;
+  if (COOL.left > 0){ toast('通道冷却中，还需 ' + COOL.left + ' 秒', 'err'); return; }
+  const s = curSession();
+  const model = currentModel();
+  const stream = $('#c-stream').checked;
+  const sys = $('#c-system').value.trim();
+
+  s.msgs.push({role:'user', content:text});
+  if (s.title === '新对话') s.title = text.slice(0, 22);
+  const bot = {role:'assistant', content:'', streaming:true};
+  s.msgs.push(bot);
+  ta.value = ''; ta.style.height = 'auto';
+  saveSessions(); renderChat(); scrollBottom(); setStreaming(true);
+
+  const payload = [];
+  if (sys) payload.push({role:'system', content:sys});
+  s.msgs.filter(m => m.role === 'user' || (m.role === 'assistant' && m.content)).forEach(m => payload.push({role:m.role, content:m.content}));
+
+  CTRL = new AbortController();
+  const t0 = performance.now();
+  let ttft = null, usage = null, errText = '';
+  const paint = () => {
+    const nodes = $('#msgs').querySelectorAll('.msg.bot .content');
+    const el = nodes[nodes.length-1];
+    if (el){ el.innerHTML = md(bot.content) + (bot.streaming ? '<span class="cursor"></span>' : ''); scrollBottom(); }
+  };
+  try{
+    const r = await api('/api/playground', {
+      method:'POST', signal:CTRL.signal,
+      body:JSON.stringify({model, messages:payload, stream, temperature:+$('#c-temp').value}),
+    });
+    if (!r.ok){
+      const e = await r.json().catch(() => ({}));
+      errText = (e.error && (e.error.message || e.error)) || ('HTTP ' + r.status);
+      if (r.status === 429 && /冷却/.test(errText)){
+        const m = errText.match(/(\d+)\s*秒/); if (m) { COOL = {channel:'doubao_web', left:+m[1], reason:'上游限流'}; paintCooldown(); }
+      }
+    } else if (stream){
+      const reader = r.body.getReader(); const dec = new TextDecoder();
+      let buf = '', done = false;
+      while (!done){
+        const {value, done:d} = await reader.read(); done = d;
+        buf += dec.decode(value || new Uint8Array(), {stream:!d});
         let idx;
-        while((idx=buf.indexOf('\n\n'))>=0){
-          const ev=buf.slice(0,idx); buf=buf.slice(idx+2);
-          for(const line of ev.split('\n')){
-            if(!line.startsWith('data: '))continue;
-            const d=line.slice(6);
-            if(d==='[DONE]')continue;
-            try{const j=JSON.parse(d);
-              if(j.error){
-                out.div.className='msg err';
-                out.div.querySelector('.who').textContent='错误';
-                out.append('['+(j.error.type||'error')+'] '+(j.error.message||JSON.stringify(j.error)));
-                continue;
-              }
-              const c=(j.choices?.[0]?.delta?.content)||'';
-              if(c){out.append(c);full+=c;}
-            }catch(_){}
+        while ((idx = buf.indexOf('\n\n')) >= 0){
+          const ev = buf.slice(0, idx); buf = buf.slice(idx + 2);
+          for (const line of ev.split('\n')){
+            if (!line.startsWith('data:')) continue;
+            const d2 = line.slice(5).trim();
+            if (!d2 || d2 === '[DONE]') continue;
+            let j; try{ j = JSON.parse(d2); }catch(_){ continue; }
+            if (j.error){ errText = j.error.message || JSON.stringify(j.error); continue; }
+            if (j.object === 'irmapi.meta'){ usage = j; continue; }
+            const c = j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content;
+            if (c){ if (ttft === null) ttft = (performance.now() - t0)/1000; bot.content += c; paint(); }
           }
         }
       }
-      PLAY_HIST.push({role:'assistant',content:full});
-      out.div.querySelector('.who').textContent='IRmAPI';
-    }else{
-      const j=await r.json(); const c=j.choices?.[0]?.message?.content||'';
-      out.set(c); PLAY_HIST.push({role:'assistant',content:c});
-      out.div.querySelector('.who').textContent='IRmAPI';
+    } else {
+      const j = await r.json();
+      bot.content = (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '';
+      usage = j.usage ? {usage:j.usage, timing:j.irmapi_timing} : null;
     }
   }catch(e){
-    out.div.className='msg err'; out.div.querySelector('.who').textContent='错误'; out.div.querySelector('span').textContent='请求失败：'+e.message;
+    if (e.name === 'AbortError'){ bot.stopped = true; }
+    else errText = '请求失败：' + e.message;
   }finally{
-    btn.disabled=false; btn.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>发送';
+    bot.streaming = false;
+    const elapsed = (performance.now() - t0)/1000;
+    bot.latency = usage && usage.timing ? usage.timing.latency : +elapsed.toFixed(2);
+    bot.ttft = usage && usage.timing && usage.timing.ttft != null ? usage.timing.ttft : (ttft != null ? +ttft.toFixed(2) : null);
+    bot.tokens = usage && usage.usage ? usage.usage.total_tokens : null;
+    if (errText || (!bot.content && !bot.stopped)){
+      s.msgs.pop();
+      s.msgs.push({role:'error', content: errText || '上游没有返回任何内容，可能被风控拦截'});
+    }
+    CTRL = null; setStreaming(false); saveSessions(); renderChat(); scrollBottom();
+    refreshAll();
   }
 }
-function clearPlay(){ PLAY_HIST=[]; $('#pg-msgs').innerHTML=`<div class="msg assistant">在左侧选择模型并输入问题，这里会实时显示回复（支持流式）。</div>`; }
-function copyLast(){
-  const last=[...document.querySelectorAll('#pg-msgs .msg.assistant')].pop();
-  if(!last)return;
-  const t=last.querySelector('span')?.textContent;
-  if(t) navigator.clipboard?.writeText(t);
+$('#c-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); send(); }
+});
+$('#c-input').addEventListener('input', function(){
+  this.style.height = 'auto'; this.style.height = Math.min(this.scrollHeight, 150) + 'px';
+});
+$('#c-temp').addEventListener('input', () => { $('#c-temp-v').textContent = (+$('#c-temp').value).toFixed(1); });
+
+/* ---------- 凭据 ---------- */
+function fillEnvKeys(){
+  $('#e-key').innerHTML = Object.keys(KEY_GROUP).map(g =>
+    `<optgroup label="${g}">` + KEY_GROUP[g].map(k => `<option value="${k}">${k}</option>`).join('') + '</optgroup>').join('');
+  $('#e-key').onchange = () => { $('#e-hint').textContent = KEY_HINT[$('#e-key').value] || ''; };
+  $('#e-key').onchange();
 }
-function copyText(id){
-  const el=document.getElementById(id);
-  navigator.clipboard?.writeText(el.textContent.trim());
+function renderCreds(){
+  if (!STATUS) return;
+  $('#cred-list').innerHTML = STATUS.channels.map(c => `
+    <div class="ch ${c.configured ? 'on' : ''}">
+      <div class="hd"><span class="dot ${c.configured ? 'on' : ''}"></span><span class="nm">${esc(c.name)}</span>
+        <span class="tag ${c.configured ? 'ok' : 'no'}">${c.configured ? '已配置' : '未配置'}</span></div>
+      <div class="dt">${esc(c.detail || '（未配置）')}${c.masked && c.masked.length ? ' → ' + esc(c.masked.join(', ')) : ''}</div>
+      <div class="ds">${esc(c.desc)}</div>
+      ${loginBtn(c.key)}
+    </div>`).join('');
+}
+function loginBtn(key){
+  // 仅桌面版（pywebview 注入）才有原生登录窗口；浏览器里不显示无效按钮
+  if (!(window.pywebview && window.pywebview.api)) return '';
+  const map = {doubao_web:'doubao_login', deepseek_web:'deepseek_login', qwen_api:'qwen_login'};
+  const fn = map[key];
+  if (!fn || !window.pywebview.api[fn]) return '';
+  return `<button class="btn mini primary" style="align-self:flex-start" onclick="desktopLogin('${fn}')">软件内一键登录</button>`;
+}
+async function desktopLogin(fn){
+  try{ const msg = await window.pywebview.api[fn](); toast(String(msg), 'ok'); refreshAll(); }
+  catch(e){ toast('登录失败：' + e, 'err'); }
+}
+async function saveEnv(){
+  const key = $('#e-key').value, v = $('#e-val').value.trim(), msg = $('#e-msg');
+  if (!v){ msg.textContent = '先粘贴内容再保存'; msg.style.color = 'var(--red)'; return; }
+  msg.textContent = '保存中…'; msg.style.color = 'var(--muted)';
+  try{
+    const r = await api('/api/env', {method:'POST', body:JSON.stringify({key, value:v})});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    msg.textContent = '已保存并热生效'; msg.style.color = 'var(--brand)';
+    $('#e-val').value = ''; toast('凭据已保存并生效', 'ok');
+    refreshAll();
+  }catch(e){ msg.textContent = '失败：' + e.message; msg.style.color = 'var(--red)'; toast('保存失败', 'err'); }
 }
 
-/* ---------- 初始化 ---------- */
-(async function init(){
+/* ---------- 日志 ---------- */
+async function loadLogs(){
   try{
-    const r=await api('/api/status'); const d=await r.json();
-    if(d.console_key_set && !KEY){ $('#gate').classList.remove('hidden'); return; }
+    const r = await api('/api/logs?limit=120&level=' + encodeURIComponent($('#l-level').value));
+    const d = await r.json();
+    $('#logs').innerHTML = (d.items || []).map(l =>
+      `<div class="logline"><span class="tm">${new Date(l.time*1000).toLocaleTimeString('zh-CN',{hour12:false})}</span>
+       <span class="lv ${l.level}">${l.level}</span><span class="ms">${esc(l.message)}</span></div>`).join('')
+      || '<div class="empty">暂无日志</div>';
   }catch(e){}
-  loadStatus(); loadCreds();
-  const hash=(location.hash||'').replace('#','');
-  if(hash && $('#view-'+hash)) showView(hash);
+}
+
+/* ---------- 接入文档 ---------- */
+function renderDocs(){
+  const base = location.origin + '/v1';
+  $('#d-base').textContent = base;
+  $('#s-curl').textContent = `curl -N ${location.origin}/v1/chat/completions \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer YOUR_KEY" \\
+  -d '{"model":"${currentModel()}","messages":[{"role":"user","content":"你好"}],"stream":true}'`;
+  $('#s-py').textContent = `from openai import OpenAI
+
+client = OpenAI(
+    api_key="YOUR_KEY",
+    base_url="${base}",
+)
+r = client.chat.completions.create(
+    model="${currentModel()}",
+    messages=[{"role": "user", "content": "你好"}],
+)
+print(r.choices[0].message.content)`;
+  $('#s-js').textContent = `import OpenAI from "openai";
+
+const client = new OpenAI({
+  apiKey: "YOUR_KEY",
+  baseURL: "${base}",
+});
+const r = await client.chat.completions.create({
+  model: "${currentModel()}",
+  messages: [{ role: "user", content: "你好" }],
+});
+console.log(r.choices[0].message.content);`;
+}
+
+/* ---------- 启动 ---------- */
+(async function init(){
+  buildNav(); fillEnvKeys(); loadSessions(); renderChat();
+  const hash = (location.hash || '').replace('#', '');
+  go(NAV.some(n => n[0] === hash) ? hash : 'overview');
+  try{
+    const r = await fetch('/api/status', {headers: KEY ? {'X-Console-Key':KEY} : {}});
+    if (r.status === 401){ $('#gate').classList.remove('hidden'); return; }
+  }catch(e){}
+  await refreshAll();
+  pollTimer = setInterval(() => { if (VIEW === 'overview' || VIEW === 'chat') refreshAll(); else if (VIEW === 'logs' && $('#l-auto').checked) loadLogs(); }, 6000);
+  coolTimer = setInterval(tickCooldown, 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshAll(); });
+  window.addEventListener('hashchange', () => {
+    const h = (location.hash || '').replace('#', '');
+    if (NAV.some(n => n[0] === h) && h !== VIEW) go(h);
+  });
 })();
 </script>
 </body>

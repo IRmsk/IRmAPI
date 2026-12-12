@@ -33,7 +33,7 @@ def make_config(**overrides) -> Config:
         allow_client_credentials=False,
     )
     base.update(overrides)
-    return Config(
+    cfg = Config(
         host="127.0.0.1",
         port=5005,
         authorization=base["authorization"],
@@ -50,6 +50,23 @@ def make_config(**overrides) -> Config:
         qwen_web_base=base["qwen_web_base"],
         allow_client_credentials=base["allow_client_credentials"],
     )
+    # 其余 override 直接落到 dataclass 上，避免新增字段被静默丢弃
+    known = {
+        "host", "port", "authorization", "doubao_session_ids", "ark_api_key", "ark_model",
+        "compat_base_url", "compat_api_key", "deepseek_token", "deepseek_api_key",
+        "deepseek_web_base", "qwen_api_key", "qwen_cookies", "qwen_web_base",
+        "allow_client_credentials",
+    }
+    from dataclasses import fields
+
+    field_names = {f.name for f in fields(Config)}
+    for key, value in overrides.items():
+        if key in known:
+            continue
+        if key not in field_names:
+            raise TypeError(f"Config 没有可写字段 {key}（派生属性请直接配置其依赖项）")
+        setattr(cfg, key, value)
+    return cfg
 
 
 # ---------- TokenPool ----------
@@ -309,8 +326,137 @@ def test_doubao_rate_limit_error_is_mapped():
         }),
         "event_type": 2005,
     }
+    from gateway.health import get_health
+
     p = P.__new__(P)
-    with pytest.raises(Exception) as e:
-        p._raise_if_error(ev)
-    assert getattr(e.value, "status_code", None) == 429
-    assert "限流" in str(e.value)
+    try:
+        with pytest.raises(Exception) as e:
+            p._raise_if_error(ev)
+        assert getattr(e.value, "status_code", None) == 429
+        assert "限流" in str(e.value)
+        assert get_health().remaining("doubao_web") > 0
+    finally:
+        # 冷却是进程级全局状态，用完必须清掉，否则会污染其它用例
+        get_health().clear("doubao_web")
+
+
+# ---------- 指标 / 健康 / 日志 ----------
+def test_estimate_tokens_cjk_and_ascii():
+    from gateway.stats import estimate_tokens
+
+    assert estimate_tokens("") == 0
+    assert estimate_tokens("你好世界") == 4
+    assert estimate_tokens("abcd") == 1
+    assert estimate_tokens("abcdefgh") == 2
+
+
+def test_stats_records_tokens_latency_and_model():
+    from gateway.stats import Stats
+
+    s = Stats()
+    s.record(True, model="m1", latency=1.5, ttft=0.4, prompt_tokens=10, completion_tokens=20)
+    s.record(False, "boom", model="m1", latency=2.5)
+    snap = s.snapshot()
+    assert snap["total"] == 2 and snap["success"] == 1 and snap["fail"] == 1
+    assert snap["tokens"] == {"prompt": 10, "completion": 20, "total": 30}
+    assert snap["latency"]["avg"] == 2.0
+    assert snap["ttft_avg"] == 0.4
+    assert snap["by_model"]["m1"]["total"] == 2
+    assert snap["recent"][0]["ok"] is False
+
+
+def test_stats_reset_keeps_lock_usable():
+    from gateway.stats import Stats
+
+    s = Stats()
+    s.record(True, model="m", prompt_tokens=5)
+    s.reset()
+    assert s.snapshot()["total"] == 0
+    s.record(True, model="m")          # 重置后仍能正常加锁写入
+    assert s.snapshot()["total"] == 1
+
+
+def test_channel_health_block_and_clear():
+    from gateway.health import ChannelHealth
+
+    h = ChannelHealth()
+    assert h.remaining("doubao_web") == 0
+    h.block("doubao_web", 60, "访问频繁", code="710022002")
+    assert 0 < h.remaining("doubao_web") <= 61
+    assert h.snapshot()["doubao_web"]["code"] == "710022002"
+    h.clear("doubao_web")
+    assert h.remaining("doubao_web") == 0
+    assert h.snapshot() == {}
+
+
+def test_channel_health_expires():
+    from gateway.health import ChannelHealth
+
+    h = ChannelHealth()
+    h.block("x", 0, "过期")
+    assert h.remaining("x") == 0
+    assert h.snapshot() == {}
+
+
+def test_log_ring_truncates_credentials():
+    import logging
+    from gateway.health import LogRing
+
+    ring = LogRing()
+    ring.emit(logging.LogRecord("t", logging.INFO, "", 0, "普通日志", None, None))
+    ring.emit(logging.LogRecord("t", logging.WARNING, "", 0, "Cookie=abcdef 很长很长", None, None))
+    items = ring.snapshot()
+    assert items[0]["message"].startswith("Cookie=")
+    assert "已截断" in items[0]["message"]
+    assert items[1]["message"] == "普通日志"
+    assert ring.snapshot(level="WARNING")[0]["level"] == "WARNING"
+
+
+def test_fingerprint_persists_across_calls(tmp_path, monkeypatch):
+    from gateway import fingerprint as fp
+
+    monkeypatch.setenv("IRMAPI_ENV_FILE", str(tmp_path / ".env"))
+    first = fp.load_fingerprint()
+    second = fp.load_fingerprint()
+    assert first == second                      # 重启后仍是同一台“设备”
+    assert len(first["device_id"]) == 19 and len(first["web_id"]) == 19
+    path = fp.fingerprint_path()
+    assert path.exists() and (path.stat().st_mode & 0o777) == 0o600
+
+
+def test_fingerprint_recovers_from_corrupt_file(tmp_path, monkeypatch):
+    from gateway import fingerprint as fp
+
+    monkeypatch.setenv("IRMAPI_ENV_FILE", str(tmp_path / ".env"))
+    fp.load_fingerprint()
+    fp.fingerprint_path().write_text("{坏掉的 json", encoding="utf-8")
+    again = fp.load_fingerprint()
+    assert again["device_id"] and again["fp"]
+
+
+def test_doubao_provider_reuses_stable_fingerprint(tmp_path, monkeypatch):
+    from gateway import fingerprint as fp
+    from providers.doubao_web import DoubaoWebProvider
+
+    monkeypatch.setenv("IRMAPI_ENV_FILE", str(tmp_path / ".env"))
+    cfg = make_config(doubao_cookies=["sessionid=x"])
+    a, b = DoubaoWebProvider(cfg), DoubaoWebProvider(cfg)
+    assert a.device_id == b.device_id and a.fp == b.fp
+    q1, q2 = a._build_query(), a._build_query()
+    assert q1["fp"] == q2["fp"]                       # 指纹不再每条请求都变
+    assert q1["web_tab_id"] == q2["web_tab_id"]       # 一个进程一个标签页
+    assert q1["device_id"] == q2["device_id"]
+
+
+def test_doubao_config_overrides_fingerprint(tmp_path, monkeypatch):
+    from providers.doubao_web import DoubaoWebProvider
+
+    monkeypatch.setenv("IRMAPI_ENV_FILE", str(tmp_path / ".env"))
+    cfg = make_config(doubao_cookies=["sessionid=x"],
+                      doubao_device_id="1234567890123456789",
+                      doubao_web_id="9876543210987654321", doubao_fp="real-fp")
+    p = DoubaoWebProvider(cfg)
+    q = p._build_query()
+    assert q["device_id"] == "1234567890123456789"
+    assert q["web_id"] == "9876543210987654321"
+    assert q["fp"] == "real-fp"

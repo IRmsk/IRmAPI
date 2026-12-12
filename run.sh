@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Chat2API-Plus 启动脚本
+# IRmAPI 启动脚本
 set -e
 cd "$(dirname "$0")"
 

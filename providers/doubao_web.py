@@ -26,6 +26,8 @@ from typing import Any
 import httpx
 
 from gateway.config import Config
+from gateway.fingerprint import load_fingerprint
+from gateway.health import get_health
 from gateway.response import (
     build_content_chunk,
     build_final,
@@ -43,7 +45,7 @@ DOUBAO_BASE = "https://www.doubao.com"
 
 # 触发 710022002 后的冷却时长（秒）：期间不再打上游，避免把封禁时间越拖越长
 BLOCK_COOLDOWN = 180.0
-_blocked_until = 0.0
+PROVIDER_KEY = "doubao_web"
 CHAT_ENDPOINT = "/samantha/chat/completion"
 DELETE_ENDPOINT = "/samantha/thread/delete"
 
@@ -101,8 +103,13 @@ class DoubaoWebProvider(BaseProvider):
 
     def __init__(self, config: Config):
         self.config = config
-        self.device_id = config.doubao_device_id or _rand_digits(19)
-        self.web_id = config.doubao_web_id or _rand_digits(19)
+        # 设备指纹长期稳定：随机换设备会被上游当成风控信号
+        saved = load_fingerprint()
+        self.device_id = config.doubao_device_id or saved["device_id"]
+        self.web_id = config.doubao_web_id or saved["web_id"]
+        self.fp = config.doubao_fp or saved["fp"]
+        # 一个进程视为一个浏览器标签页，tab id 不再每条请求都换
+        self.web_tab_id = str(uuid.uuid4())
         self.client = httpx.Client(timeout=httpx.Timeout(300.0, connect=15.0))
 
     # ---------- 凭据 ----------
@@ -147,10 +154,10 @@ class DoubaoWebProvider(BaseProvider):
         params.update(
             {
                 "device_id": self.device_id,
-                "fp": _rand_base64url(20),
+                "fp": self.fp,
                 "web_id": self.web_id,
                 "tea_uuid": self.web_id,
-                "web_tab_id": str(uuid.uuid4()),
+                "web_tab_id": self.web_tab_id,
                 "msToken": self._ms_token(),
             }
         )
@@ -356,12 +363,15 @@ class DoubaoWebProvider(BaseProvider):
             biz_code = str(detail.get("code") or ed.get("code") or "")
             biz_msg = str(detail.get("message") or ed.get("message") or "")
             if biz_code == "710022002" or "访问频繁" in biz_msg:
-                global _blocked_until
-                _blocked_until = time.time() + BLOCK_COOLDOWN
+                get_health().block(
+                    PROVIDER_KEY, BLOCK_COOLDOWN,
+                    biz_msg or "当前服务访问频繁", code=biz_code,
+                )
                 raise ProviderError(
                     f"豆包限流（710022002）：{biz_msg or '当前服务访问频繁'}。"
-                    f"这是账号维度触发的，请求本身没问题 —— 等 {int(BLOCK_COOLDOWN/60)} 分钟以上再试，"
-                    f"期间别反复点，越点封得越久。",
+                    f"请求本身没问题，是账号被风控。先等 {int(BLOCK_COOLDOWN/60)} 分钟以上，"
+                    f"期间别反复重试。若冷却结束后仍然如此，多半是签名被判为伪造："
+                    f"去浏览器抓真实 msToken / a_bogus / device_id 填到控制台凭据页。",
                     429,
                 )
             if biz_code and biz_code not in ("0",):
@@ -386,8 +396,8 @@ class DoubaoWebProvider(BaseProvider):
         credential: str = "",
         **kwargs: Any,
     ) -> Iterator[str] | dict[str, Any]:
-        if time.time() < _blocked_until:
-            wait = int(_blocked_until - time.time())
+        wait = get_health().remaining(PROVIDER_KEY)
+        if wait:
             raise ProviderError(
                 f"豆包限流冷却中，还需等 {wait} 秒。请求会被豆包直接拒绝（710022002），"
                 f"不用反复重试。",

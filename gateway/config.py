@@ -64,6 +64,7 @@ class Config:
     doubao_a_bogus: str = field(default_factory=lambda: _env("DOUBAO_A_BOGUS"))
     doubao_device_id: str = field(default_factory=lambda: _env("DOUBAO_DEVICE_ID"))
     doubao_web_id: str = field(default_factory=lambda: _env("DOUBAO_WEB_ID"))
+    doubao_fp: str = field(default_factory=lambda: _env("DOUBAO_FP"))
     doubao_retry: int = field(default_factory=lambda: int(_env("DOUBAO_RETRY", "3")))
     doubao_clean_conversation: bool = field(
         default_factory=lambda: _env("DOUBAO_CLEAN_CONVERSATION", "true").lower() == "true"

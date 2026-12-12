@@ -1,19 +1,19 @@
 # IRmAPI
 
-**网页版反代网关**：把豆包、DeepSeek、通义千问的网页端会话**反向代理**成一套标准 `/v1/chat/completions` 接口。你不用申请任何 API Key，用浏览器登录后的 Cookie 就能让本地跑起一个 OpenAI 兼容服务，任何客户端、SDK、Dify / LobeChat / NextChat 直连即可。
+**网页版反代网关**：把豆包、DeepSeek、通义千问的网页端会话**反向代理**成一套标准 `/v1/chat/completions` 接口。不用申请任何 API Key，用浏览器登录后的 Cookie 就能在本地跑起一个 OpenAI 兼容服务，任何客户端、SDK、Dify / LobeChat / NextChat 直连即可。
 
-设计上以反代为主线：请求进来后由网关自己拼装网页端要的请求（Cookie、指纹、签名、SSE 事件流），再把网页端返回的私有格式翻译成 OpenAI 格式吐回去。模型名决定走哪家的反代通道。
+请求进来后由网关自己拼装网页端要的请求（Cookie、设备指纹、签名、SSE 事件流），再把网页端返回的私有格式翻译成 OpenAI 格式吐回去。模型名决定走哪家的反代通道。
 
-同时也留了官方 API 的直连通道（火山方舟 / 百炼 / DeepSeek API）作为可选兜底——配了对应 Key 才会启用，不配就纯反代。网页版通道默认关闭，需要 `ALLOW_WEB_PROVIDERS=1` 显式开启。
+官方 API 直连（火山方舟 / 百炼 / DeepSeek API）是**可选兜底**——配了对应 Key 才启用，不配就纯反代。网页版通道默认关闭，需要 `ALLOW_WEB_PROVIDERS=1` 显式开启。
 
 ```
 你的客户端（任何 OpenAI 兼容工具 / SDK / Dify / LobeChat / NextChat...）
         │  POST /v1/chat/completions  （标准 OpenAI 格式，支持流式）
         ▼
-   IRmAPI 网关  ── 按模型名路由 ──►  豆包网页版（免 Key，浏览器 Cookie / 软件内一键登录）
+   IRmAPI 网关  ── 按模型名路由 ──►  豆包网页版（免 Key，浏览器 Cookie）
         │                                   豆包火山方舟（官方 API，有免费额度）
         │                                   DeepSeek（网页版免 Key / 官方 API）
-        │                                   通义千问 Qwen（阿里云百炼，官方免费额度）
+        │                                   通义千问 Qwen（网页版免 Key / 百炼）
         │                                   任意 OpenAI 兼容上游（Kimi / 硅基流动 / Ollama...）
         ▼
   返回标准 OpenAI 格式响应（流式 / 非流式）
@@ -23,11 +23,11 @@
 
 | 通道 | 模型名示例 | 凭据 | 特点 |
 |---|---|---|---|
-| **豆包网页版**（逆向，免 Key） | `doubao-web` / `doubao` / `doubao-free` | 浏览器 Cookie（`DOUBAO_COOKIE_1`），**桌面版可软件内一键登录自动抓取** | 免费、与网页版同额度；逆向接口，豆包改版可能失效 |
+| **豆包网页版**（逆向，免 Key） | `doubao-web` / `doubao` / `doubao-free` | 浏览器 Cookie（`DOUBAO_COOKIE_1`） | 免费、与网页版同额度；逆向接口，对方改版可能失效 |
 | **豆包火山方舟**（官方） | `doubao-seed-...` / `ark-*` | API Key（`ARK_API_KEY`） | 稳定、合规，lite 模型每天有免费 token 额度 |
-| **DeepSeek** | `deepseek-chat` / `deepseek-reasoner` | 网页版 Cookie（`DEEPSEEK_COOKIE_1..N`）或 `DEEPSEEK_TOKEN` 或官方 `DEEPSEEK_API_KEY` | 网页版免 Key，官方 API 按量兜底；多 Cookie 自动轮询 |
-| **通义千问 Qwen** | `qwen-turbo` / `qwen-plus` / `qwen-max` / `qwen-long` | 网页版 Cookie（`QWEN_COOKIE_1`，免 Key）或百炼 `QWEN_API_KEY` | 网页版免 Key 逆向；官方免费额度兜底 |
-| **通用 OpenAI 兼容** | `kimi-*` / `glm-*` / `moonshot-*` / `compat-*` | `COMPAT_BASE_URL`(需带 `/v1`) + `COMPAT_API_KEY` | 把 Kimi/智谱/硅基流动/本地 Ollama 等统一进来 |
+| **DeepSeek** | `deepseek-chat` / `deepseek-reasoner` | `DEEPSEEK_COOKIE_1..N` / `DEEPSEEK_TOKEN` / `DEEPSEEK_API_KEY` | 网页版免 Key，官方 API 按量兜底；多 Cookie 自动轮询 |
+| **通义千问 Qwen** | `qwen-turbo` / `qwen-plus` / `qwen-max` / `qwen-long` | `QWEN_COOKIE_1`（免 Key）或百炼 `QWEN_API_KEY` | 网页版免 Key 逆向；官方免费额度兜底 |
+| **通用 OpenAI 兼容** | `kimi-*` / `glm-*` / `moonshot-*` / `compat-*` | `COMPAT_BASE_URL`(需带 `/v1`) + `COMPAT_API_KEY` | 把 Kimi / 智谱 / 硅基流动 / 本地 Ollama 统一进来 |
 
 ## 快速开始
 
@@ -35,85 +35,73 @@
 # 1. 安装依赖（Python 3.9+）
 pip install -r requirements.txt
 
-# 2. 配置（至少配一个通道）
+# 2. 配置：AUTHORIZATION 必填，为空会拒绝启动
 cp .env.example .env
-# 编辑 .env，填入 DOUBAO_COOKIE_1 或 DEEPSEEK_COOKIE_1 或 QWEN_API_KEY 等
 
-# 3. 启动
-python app.py          # 默认 0.0.0.0:5005
+# 3. 启动（默认 127.0.0.1:5005，只监听本机）
+python app.py
 
-# 4. 测试
-curl http://127.0.0.1:5005/v1/models
-curl -N http://127.0.0.1:5005/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer 你的授权码" \
-  -d '{"model":"doubao-web","messages":[{"role":"user","content":"你好"}],"stream":true}'
+# 4. 打开控制台，在「凭据」页粘贴 Cookie，保存即生效
+#    http://127.0.0.1:5005/console
 ```
+
+不想手动编辑 `.env`，可以直接生成一份带随机授权码的配置：
+
+```bash
+python - <<'EOF'
+import secrets, pathlib
+p = pathlib.Path('.env')
+p.write_text(f"AUTHORIZATION={secrets.token_urlsafe(24)}\nALLOW_WEB_PROVIDERS=1\n")
+p.chmod(0o600)
+print(p.read_text())
+EOF
+```
+
+其余凭据全部在控制台网页里填，不用碰文件。
 
 ## 控制台（Web UI）
 
-浏览器打开 **<http://127.0.0.1:5005/console>** 即可使用自带的深色控制台，四个页签：
+浏览器打开 **<http://127.0.0.1:5005/console>**，五个页签，手机与桌面都能正常用（窄屏自动切底部导航）：
 
-- **概览**：运行时长 / 请求量 / 成功率 / **五通道**配置状态 / 可用模型
-- **凭据**：**直接在页面里粘贴 Cookie / Key，保存即写入 `.env` 并热生效**（手机上也只需复制粘贴，不用改文件）；下方是各通道获取凭据教程与排查说明
-- **调试**：在线 Playground，选模型 → 填提示词 → 直接对话（走服务端凭据，不暴露密钥）
-- **说明**：curl / Python(OpenAI SDK) 接入示例（一键复制）
+- **概览**：运行时长 / 请求量 / 成功率 / **Token 用量** / 平均延迟与 P95 / 首字时间；五通道状态与**一键自检**；安全策略；可用模型；最近请求流水
+- **对话**：在线 Playground。模型下拉按通道分组并标出不可用原因，支持自定义模型名；流式输出、**随时停止**、重新生成、逐条复制；Markdown / 代码块 / 表格渲染；多会话本地保存；每条回答显示 token 与耗时
+- **凭据**：选配置项 → 粘贴 → 保存即写入 `.env` 并热生效。Cookie 支持 **Header String / Netscape 导出 / JSON 数组**三种格式，自动归一化
+- **日志**：内存环形缓冲，按级别筛选，含凭据的行自动截断
+- **接入**：curl / Python / Node.js 示例一键复制，常见错误对照表
 
-> 支持 `#凭据` `#调试` 等锚点直达页面（打开 `http://127.0.0.1:5005/console#creds` 直接到凭据页）。
-> 控制台为单文件零外部依赖（内联 CSS/JS），无 CDN、无数据库，占用极小，手机也能正常打开。
-> 若在 `.env` 设置了 `CONSOLE_KEY`，控制台的 API 需要口令：页面会自动弹出口令输入框，也可以手动在请求头加 `X-Console-Key: <口令>`。
-> 凭据页的「直接填写凭据」对应 `POST /api/env`，只接受白名单内的键（Cookie / Key / 限流参数），写入时保持 `.env` 为 0600、原子替换；填了网页版 Cookie 会自动打开 `ALLOW_WEB_PROVIDERS=1`。
+上游被风控时，对话页顶部会出现**冷却倒计时横幅**并自动禁用发送，避免反复重试把封禁时间越拖越长；确认账号恢复后可手动解除。
 
-## 桌面版（Windows 原生 exe，不占浏览器）
+> 控制台为单文件零外部依赖（内联 CSS/JS），无 CDN、无数据库，离线可用。
+> 支持 `#chat` `#creds` `#logs` 等锚点直达，浏览器前进后退正常。
+> 设了 `CONSOLE_KEY` 时，`/api/*` 需要 `X-Console-Key`，页面会自动弹口令输入框。
 
-不想开浏览器？桌面版把网关 + 控制台打包成一个**原生 exe 窗口**，双击即用，弹出的窗口就是软件界面（基于 pywebview，用系统自带的 WebView2，体积小、无浏览器外壳）。
+### 控制台 API
 
-1. 在 Windows 电脑上装好 Python 3.9+
-2. **双击 `build.bat`** —— 自动装依赖、PyInstaller 一键打包（约 1-3 分钟）
-3. 产出 **`dist\IRmAPI.exe`**，双击运行即可
-   - 单文件、无黑色控制台黑窗、自带 IRm 艺术字图标
-   - 网关随程序自动在后台启动，关窗口即退出，卸载 = 删掉文件，无残留
+| 接口 | 用途 |
+|---|---|
+| `GET /api/status` | 通道 / 模型目录 / 指标 / 健康 / 安全策略 |
+| `POST /api/env` | 写凭据（白名单键，0600 原子替换，热生效） |
+| `POST /api/test` | 通道连通性自检，真发一句话 |
+| `GET /api/logs` | 运行日志（可按级别筛选） |
+| `POST /api/health/clear` | 解除某通道的限流冷却 |
+| `POST /api/stats/reset` | 指标清零 |
+| `POST /api/reload` | 重新加载 `.env` |
 
-**软件内一键登录豆包（自动抓 Cookie）**：桌面版凭据页点「一键登录豆包（桌面版）」，程序会自动弹出豆包登录窗口 → 扫码/输验证码登录 → 自动抓取 Cookie 写入 `.env` 并热生效，全程不用开 F12。
+## 运行方式
 
-- 不想打包也能跑：`pip install pywebview pyinstaller` 后 `python desktop.py`（源码直接开桌面窗口）
-- 命令行 `python desktop.py --check` 可不带图形环境快速自检网关与资源
+### Termux（安卓手机，纯源码）
 
-## 安卓 APK（手机上跑，功能一致）
-
-整个项目可以打包成 Android APK，界面 + 网关 + 一键登录全都有：
-
-- **界面**：Kivy 原生控制面板（服务状态 + 打开控制台 + 一键登录三通道）
-- **控制台**：APK 内嵌 WebView 显示 `http://127.0.0.1:5005/console`，与桌面版/网页版完全一致
-- **一键登录**：豆包 / DeepSeek / 通义千问 三通道都能在 APK 里点「一键登录」，用 Android 原生 WebView 打开登录页，登录成功后**自动抓 Cookie 写入 .env 并热生效**，不用手动 F12
-
-### 拿到 APK 的三种方式（推荐第 1 种）
-
-**方式一：GitHub Actions 云端免费构建（推荐，不用装任何工具链）**
-1. 把这个项目推到 GitHub（新建仓库 → 上传全部文件）
-2. Actions 里会自动运行 `build-apk.yml`，构建完成后在 Actions 页面下载 `irmapi-apk` 工件
-3. 得到 `bin/IRmAPI-1.3.0-arm64-v8a-debug.apk`，传到手机安装即可（首次安装需允许"未知来源"）
-
-**方式二：本地 buildozer 构建（需要装 Android 工具链，约 20-40 分钟）**
 ```bash
-pip install --user buildozer cython
-# 已带 buildozer.spec，直接构建：
-buildozer android debug
-# 产物在 bin/IRmAPI-1.3.0-*.apk
+pkg install python git -y
+git clone https://github.com/IRmsk/IRmAPI.git && cd IRmAPI
+pip install -r requirements.txt
+python app.py
 ```
-> 首次会自动下载 Android SDK/NDK（约 3-5GB），请保证磁盘空间和网络。
 
-**方式三：Pydroid 3 手机直跑（不用 APK，立即能用）**
-1. 手机装 **Pydroid 3**（应用市场/官网）
-2. 把源码包解压到手机任意目录，在 Pydroid 的终端里：
-   ```bash
-   pip install -r requirements.txt
-   python app.py
-   ```
-3. 手机浏览器打开 `http://127.0.0.1:5005/console` 即可用
-> Pydroid 模式下没有"一键登录"按钮（无原生 WebView），请按各通道教程手动填 Cookie / Key。
+手机浏览器打开 `http://127.0.0.1:5005/console`。
 
-> APK 里的「一键登录」走 Android 原生 WebView + CookieManager，首次建议在真机上完整验证一次登录→自动抓 Cookie→热生效 的链路。
+> `requirements.txt` 用纯 `uvicorn`（不带 `[standard]`），因为 `uvloop` / `httptools` 在安卓上要现场编译。
+> 若 `pydantic-core` 没有对应安卓轮子，可从 TUR 取预编译包安装，文件名不要改。
 
 ### Docker
 
@@ -121,28 +109,22 @@ buildozer android debug
 docker build -t irmapi .
 docker run -d --name irmapi -p 5005:5005 --env-file .env irmapi
 ```
-docker run -d --name irmapi -p 5005:5005 --env-file .env irmapi
-```
 
-### Termux（手机）
+### Windows 桌面窗口（可选）
 
-```bash
-pkg install python -y
-pip install -r requirements.txt
-python app.py
-```
+`python desktop.py` 用系统 WebView2 开一个原生窗口装控制台；`build.bat` 可用 PyInstaller 打成单文件 exe。桌面版额外提供「软件内一键登录」，登录窗口关闭后自动抓 Cookie 写入 `.env`（该按钮只在桌面版里出现，浏览器访问时不显示）。
 
-手机/局域网其它设备访问时，把 base_url 指向运行设备的 `http://<IP>:5005/v1` 即可。
+局域网其它设备访问时，把 `HOST` 改成 `0.0.0.0` 并务必设好 `AUTHORIZATION`，客户端 base_url 指向 `http://<运行设备IP>:5005/v1`。
 
 ## 认证（Authorization）
 
 默认只有一种用法：
 
-**服务端账号池**：`.env` 里设 `AUTHORIZATION=你的授权码`（多个用逗号分隔），客户端把这个授权码当 API Key 用。网关从服务端凭据池（`DOUBAO_COOKIE_1..N` / `DEEPSEEK_COOKIE_1..N` / `ARK_API_KEY` 等）随机挑账号，支持多账号轮询、失败自动换下一个。
+**服务端账号池**——`.env` 里设 `AUTHORIZATION=你的授权码`（多个用逗号分隔），客户端把这个授权码当 API Key 用。网关从服务端凭据池（`DOUBAO_COOKIE_1..N` / `DEEPSEEK_COOKIE_1..N` / `ARK_API_KEY` 等）挑账号，支持多账号轮询。
 
-`AUTHORIZATION` 以外的任何 Key 一律 401，网关不会替你转发匿名请求。
+`AUTHORIZATION` 以外的任何 Key 一律 401，网关不会替你转发匿名请求。令牌比对用 `hmac.compare_digest`，不提前返回。
 
-另一种用法**默认关闭**：客户端直传自己的凭据，`Authorization: Bearer <cookie 或 sessionid>`。需要时设 `ALLOW_CLIENT_CREDENTIALS=1` 开启——适合自己多设备共用，不适合公开部署。
+另一种用法**默认关闭**：客户端直传自己的凭据。需要时设 `ALLOW_CLIENT_CREDENTIALS=1`——适合自己多设备共用，不适合公开部署。
 
 ## 安全与限流
 
@@ -150,118 +132,125 @@ python app.py
 |---|---|---|
 | `AUTHORIZATION` | 空（**为空拒绝启动**） | 网关授权码，唯一凭证 |
 | `ALLOW_CLIENT_CREDENTIALS` | `0` | 是否允许客户端直传凭据；关闭时非授权码直接 401 |
-| `RATE_LIMIT_RPM` | `60` | 每个客户端 IP 每分钟最多请求数，`0` 关闭 |
-| `MAX_CONCURRENT` | `8` | 同时进行的上游调用上限，超了直接 429（防止把账号池打爆封号） |
+| `ALLOW_WEB_PROVIDERS` | `0` | 网页版反代总开关（填了网页版 Cookie 会自动置 1） |
+| `RATE_LIMIT_RPM` | `60` | 每客户端 IP 每分钟最多请求数，`0` 关闭 |
+| `MAX_CONCURRENT` | `8` | 同时进行的上游调用上限，超了直接 429 |
 | `CONSOLE_KEY` | 空 | 控制台口令，设置后 `/api/*` 需要 `X-Console-Key` |
-| `HOST` | `127.0.0.1` | 默认只监听本机；要局域网访问改 `0.0.0.0` 并务必设好上面的 Key |
+| `HOST` | `127.0.0.1` | 默认只监听本机 |
+| `IRMAPI_ENV_FILE` | 项目根 `.env` | 指定配置文件路径（安卓上指向可写目录） |
 
 ## 获取各通道凭据
 
 ### 豆包网页版
-1. 用电脑浏览器登录 <https://www.doubao.com/chat/>
-2. F12 → 网络(Network) → 在输入框发一句话
-3. 找到 `completion` 请求 → 右键 → 复制 → **复制为 cURL (bash)**
-4. 取出 `--cookie '...'` 里的整串，粘到 `.env` 的 `DOUBAO_COOKIE_1=`
-5. **桌面版用户直接点「一键登录豆包（桌面版）」按钮，自动抓取，无需手动操作**
 
-> 推荐用完整 Cookie（含 `sessionid`、`ttwid`、`uid_tt` 等），稳定性最好。
+1. 浏览器登录 <https://www.doubao.com/chat/>
+2. 用 Cookie 导出插件（如 Cookie-Editor）导出，或 F12 → 网络 → 发一句话 → 找 `completion` 请求 → 复制 cURL 取 Cookie
+3. 整段粘到控制台「凭据」页的 `DOUBAO_COOKIE_1`，保存
 
-### DeepSeek（免费）
-- **网页版免 Key**：登录 <https://chat.deepseek.com> → F12 → 网络 → 发一句话 → 找 `chat/completions` 请求 → 复制 cURL → 取 `--cookie '...'` 整串填 `DEEPSEEK_COOKIE_1=`（网关自动提取 token；可填 `DEEPSEEK_COOKIE_2..N` 多账号轮询）。也可直接填 `DEEPSEEK_TOKEN=`（请求头 Authorization: Bearer 后那串）。
-- **官方 API**（按量，兜底用）：<https://platform.deepseek.com> 创建 Key 填 `DEEPSEEK_API_KEY=`。
+三种导出格式都能直接粘，网关会自动转成请求头格式。推荐用完整 Cookie（含 `sessionid`、`ttwid`、`uid_tt` 等），稳定性最好。
+
+> **Cookie 等同于账号钥匙**：不要贴到聊天、issue、截图或任何公开地方。一旦泄露，立刻去「设置 → 账号与安全 → 登录设备管理 → 退出所有设备」作废重登。
+
+### DeepSeek
+
+- **网页版免 Key**：登录 <https://chat.deepseek.com> → 导出 Cookie 填 `DEEPSEEK_COOKIE_1`（可填 `..2..N` 多账号轮询）；也可直接填 `DEEPSEEK_TOKEN`
+- **官方 API**（按量兜底）：<https://platform.deepseek.com> 创建 Key 填 `DEEPSEEK_API_KEY`
 
 ### 通义千问 Qwen
-- <https://bailian.console.aliyun.com> 开通百炼 → 创建 **API-KEY** → 填 `QWEN_API_KEY=`。新用户有免费 token 额度，速度很快。
 
-## 遇到 400/403/风控怎么办
+<https://bailian.console.aliyun.com> 开通百炼 → 创建 API-KEY → 填 `QWEN_API_KEY`。新用户有免费 token 额度。
 
-豆包网页版有反爬签名（`a_bogus`）。网关默认用"假签名"，多数情况下可用；被风控时：
+## 风控与排查
 
-1. 从浏览器任意一个 `completion` 请求的 URL 里复制真实的 `msToken` 和 `a_bogus`，填到 `.env`：
+### `710022002`（当前服务访问频繁）
+
+这是**账号维度**的风控，不是代码问题：HTTP 返回 200，但 SSE 里 `event_type=2005` 携带 `message: block`。网关会把它翻译成 429 并进入 3 分钟冷却，期间不再打上游。
+
+1. **先等**。分钟级到小时级都可能，期间反复重试只会延长封禁
+2. 去网页版手动发一句，能正常回复说明账号已恢复
+3. 恢复后仍被 block，多半是**签名被判为伪造**：从浏览器任意 `completion` 请求的 URL 里取真实值填进控制台
    ```
    DOUBAO_MS_TOKEN=...
    DOUBAO_A_BOGUS=...
+   DOUBAO_DEVICE_ID=...
+   DOUBAO_WEB_ID=...
+   DOUBAO_FP=...
    ```
-2. 更新 Cookie（sessionid 过期了会返回 `user invalid`）。
-3. 还是不行就换 IP / 用官方方舟通道兜底。
+
+### 设备指纹为什么要稳定
+
+真实浏览器里 `device_id` / `web_id` / `fp` 几个月不变。如果每次进程重启都随机生成，上游看到的就是「同一账号不停换新设备」——典型风控信号。
+
+网关把这几个值持久化在 `.env` 同目录的 `.irmapi_device.json`（0600，不含任何凭据），长期复用；`web_tab_id` 一个进程固定一个。显式配置的环境变量优先级最高。
+
+### 其它错误
+
+| 现象 | 原因与处理 |
+|---|---|
+| `user invalid` | Cookie 过期，重新登录并更新 |
+| `401` | 客户端 Key 不对，要用 `AUTHORIZATION` 的值，不是 Cookie |
+| `429 请求过于频繁` | 网关侧限流，等 `Retry-After` |
+| `502 没有文本内容` | 上游 200 但无文本，多为风控静默拦截或协议改版；日志里会打印未识别事件样本 |
 
 ## 模型路由规则
 
 | 模型名 | 走哪个通道 |
 |---|---|
 | `doubao-web` / `doubao-free` / `web-*` | 豆包网页版 |
-| `doubao-*`（配了 ARK_API_KEY 时） | 火山方舟官方 |
 | `ark-*` / `doubao-ark-*` | 火山方舟官方 |
-| `deepseek-chat` / `deepseek-reasoner` / `deepseek-*` | DeepSeek（网页版免 Key，无凭据时报错提示） |
-| `qwen-turbo` / `qwen-plus` / `qwen-max` / `qwen-long` / `qwen-*` | 通义千问（百炼） |
+| `doubao-*` | 配了 `ARK_API_KEY` 走方舟，否则回落网页版 |
+| `deepseek-*` | DeepSeek（官方 Key 优先，网页版需开 web 开关） |
+| `qwen-*` | 通义千问（百炼优先，网页版需开 web 开关） |
 | `kimi-*` / `glm-*` / `moonshot-*` / `compat-*` | 通用兼容上游 |
-| 其它任意模型名 | 默认豆包网页版 |
 
-> 配置变更后无需重启：`curl -X POST http://127.0.0.1:5005/api/reload` 即可热生效（桌面版登录豆包后也会自动 reload）。
-
-## 功能清单
-
-- [x] OpenAI 兼容 `/v1/chat/completions`、`/v1/models`、`/ping`
-- [x] 流式（SSE）与非流式，格式与真实 OpenAI API 一致
-- [x] 豆包网页版免 Key 通道（完整 Cookie + 浏览器指纹 + 多轮上下文合并）
-- [x] 豆包火山方舟官方通道（OpenAI 兼容直连）
-- [x] **DeepSeek 通道**（网页版 Cookie 免 Key / Token / 官方 API 三方式，多账号轮询）
-- [x] **通义千问 Qwen 通道**（网页版 Cookie 免 Key 逆向 / 阿里云百炼官方免费额度）
-- [x] 通用 OpenAI 兼容上游（Kimi / 硅基流动 / Ollama ...）
-- [x] 多账号轮询、失败重试、会话不留痕（自动删除豆包侧会话）
-- [x] 严格鉴权（只认服务端授权码）+ 每客户端限流 + 上游并发上限
-- [x] 配置热重载 `/api/reload`（改 .env 不用重启）
-- [x] Docker / Termux 均可运行
-- [x] 深色 Web 控制台（概览 / 凭据教程 / 在线调试 / 接入说明，零外部依赖，支持锚点直达）
-- [x] 桌面版 exe（`build.bat` 一键打包，pywebview 原生窗口，带 IRm 艺术字图标）
-- [x] **桌面版/APK 软件内一键登录豆包·DeepSeek·千问自动抓 Cookie**
-- [x] 单元测试 57 项（含鉴权与限流用例）
+控制台的模型下拉直接复用这套路由逻辑，显示的通道就是实际会走的通道。
 
 ## 测试
 
 ```bash
-python -m pytest tests/ -v
+python -m pytest tests/ -q     # 83 项
 ```
 
-## 已知限制（务必读）
+覆盖鉴权与限流、SSE 跨包拼接、Cookie 三格式归一化、`.env` 原子写入与脏行清理、设备指纹持久化、风控错误映射、指标与健康状态、控制台各接口，以及打真实本地 mock 上游的端到端流式链路。
 
-- **网页版反代依赖对方当前的反爬与接口结构**：服务方随时可能调整导致失效，这是反代类项目的固有代价。要长期稳定就往对应平台申请官方 Key 走直连通道，或自行评估使用合规性。
-- 豆包网页版通道暂不支持图片/文件上传（社区 ImageX 管道，后续可扩展）。
-- 逆向接口原则上仅供个人学习与自用，请勿商业化、勿大规模对外提供服务。
-- 桌面版「一键登录豆包」依赖 pywebview 登录窗口（Windows 下用系统 WebView2），Cookie 抓取后自动写入 `.env` 并热生效。
+## 已知限制
+
+- **网页版反代依赖对方当前的反爬与接口结构**：服务方随时可能调整导致失效，这是反代类项目的固有代价。要长期稳定就走官方 Key 直连通道
+- 豆包网页版通道暂不支持图片 / 文件上传
+- Token 数为估算值（中文按字、其余约 4 字符一 token），网页版上游不返回真实 usage
+- 逆向接口仅供个人学习与自用，请勿商业化、勿大规模对外提供服务
 
 ## 项目结构
 
 ```
-irmapi/
+IRmAPI/
 ├── app.py                 # 启动入口
-├── desktop.py             # 桌面版入口（网关 + 原生窗口 + 三通道一键登录，打包 exe 用）
-├── android_main.py        # 安卓版入口（Kivy：网关 + 控制面板 + Android WebView 一键登录）
-├── main.py                # APK 的 Kivy 入口（python-for-android 约定）
-├── buildozer.spec         # buildozer 打包 APK 的配置
-├── build.bat              # Windows 一键打包脚本（双击即出 dist\IRmAPI.exe）
-├── IRmAPI.spec            # PyInstaller 打包配置
-├── server.py              # FastAPI 网关（路由 / 认证 / 流式 / 控制台 API / 热重载）
+├── server.py              # FastAPI 网关（路由 / 鉴权 / 限流 / 流式 / 控制台 API）
+├── desktop.py             # 可选：Windows 原生窗口 + 软件内一键登录
+├── build.bat / IRmAPI.spec# 可选：PyInstaller 打包 exe
+├── setup_pydroid.py       # 可选：Pydroid 3 一键装依赖并启动
+├── run.sh / Dockerfile    # 启动脚本与容器
 ├── console/
-│   └── index.html         # 控制台（单文件，内联 CSS/JS，零外部依赖，五通道凭据页）
-├── resources/
-│   └── icon.ico           # exe 图标（IRm 艺术字）
+│   └── index.html         # 控制台（单文件，内联 CSS/JS，零外部依赖）
 ├── gateway/
-│   ├── config.py          # .env 配置（含 DeepSeek / Qwen / 一键登录字段）
-│   ├── routing.py         # 模型名 -> 通道（deepseek->DeepSeek，qwen->千问）
-│   ├── tokens.py          # 认证与账号池（严格模式 + 常量时间比对）
-│   ├── limiter.py         # 限流（每客户端 RPM）与上游并发闸门
-│   ├── stats.py           # 运行统计（请求量 / 成功率 / 错误）
-│   ├── sse.py             # SSE 编解码
+│   ├── config.py          # .env 配置与热重载
+│   ├── envstore.py        # 凭据写入（白名单 / 原子替换 / Cookie 归一化 / 脏行清理）
+│   ├── routing.py         # 模型名 -> 通道
+│   ├── tokens.py          # 严格鉴权与账号池（常量时间比对）
+│   ├── limiter.py         # 每客户端 RPM 与上游并发闸门
+│   ├── stats.py           # 指标（请求 / 成功率 / token / 延迟分位 / 流水）
+│   ├── health.py          # 通道冷却状态 + 日志环形缓冲
+│   ├── fingerprint.py     # 稳定设备指纹持久化
+│   ├── sse.py             # SSE 编解码（含跨包尾巴保留）
 │   ├── response.py        # OpenAI 响应构建
 │   └── models.py          # 请求模型
 ├── providers/
 │   ├── doubao_web.py      # 豆包网页版逆向通道（核心）
 │   ├── doubao_ark.py      # 豆包火山方舟官方通道
 │   ├── deepseek_web.py    # DeepSeek 网页版逆向 + 官方 API 兜底
-│   ├── qwen_api.py        # 通义千问（阿里云百炼）官方通道
-│   ├── qwen_web.py        # 通义千问网页版逆向通道（免 Key，浏览器 Cookie）
+│   ├── qwen_api.py        # 通义千问百炼官方通道
+│   ├── qwen_web.py        # 通义千问网页版逆向通道
 │   ├── openai_compat.py   # 通用 OpenAI 兼容通道
 │   └── registry.py        # 通道注册表
-└── tests/                 # 单元测试（57 项）
+└── tests/                 # 单元 + 端到端测试（83 项）
 ```

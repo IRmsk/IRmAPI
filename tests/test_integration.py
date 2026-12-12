@@ -378,3 +378,71 @@ def test_playground_stream(mock_server_url):
                 if d.get("content"):
                     contents.append(d["content"])
     assert "".join(contents) == "mock 回复"
+
+
+# ---------- 可观测性接口 ----------
+def test_status_exposes_catalog_health_security(mock_server_url):
+    client = _make_gateway_with_console(mock_server_url)
+    d = client.get("/api/status", headers={"X-Console-Key": "sec-123"}).json()
+    assert "model_catalog" in d and "health" in d and "security" in d
+    entry = next(m for m in d["model_catalog"] if m["id"] == "compat-mock")
+    assert entry["channel"] == "openai_compat" and entry["available"] is True
+    assert d["security"]["bind_local_only"] is True
+    assert "tokens" in d["stats"] and "latency" in d["stats"]
+
+
+def test_logs_endpoint_and_level_filter(mock_server_url):
+    client = _make_gateway_with_console(mock_server_url)
+    h = {"X-Console-Key": "sec-123"}
+    assert client.get("/api/logs").status_code == 401
+    items = client.get("/api/logs?level=ERROR", headers=h).json()["items"]
+    assert all(it["level"] == "ERROR" for it in items)
+
+
+def test_health_clear_endpoint(mock_server_url):
+    from gateway.health import get_health
+
+    client = _make_gateway_with_console(mock_server_url)
+    h = {"X-Console-Key": "sec-123"}
+    get_health().block("openai_compat", 120, "测试冷却", code="710022002")
+    d = client.get("/api/status", headers=h).json()
+    assert d["health"]["openai_compat"]["remaining_sec"] > 0
+    assert client.post("/api/health/clear", headers=h, json={}).status_code == 400
+    assert client.post("/api/health/clear", headers=h, json={"channel": "openai_compat"}).json()["ok"]
+    assert "openai_compat" not in client.get("/api/status", headers=h).json()["health"]
+
+
+def test_channel_selftest_endpoint(mock_server_url):
+    client = _make_gateway_with_console(mock_server_url)
+    h = {"Content-Type": "application/json", "X-Console-Key": "sec-123"}
+    ok = client.post("/api/test", headers=h, json={"model": "compat-mock"}).json()
+    assert ok["ok"] is True and "latency" in ok
+    bad = client.post("/api/test", headers=h, json={"model": "qwen-max"}).json()
+    assert bad["ok"] is False and bad["message"]
+
+
+def test_playground_reports_usage_and_meta(mock_server_url):
+    client = _make_gateway_with_console(mock_server_url)
+    h = {"Content-Type": "application/json", "X-Console-Key": "sec-123"}
+    r = client.post("/api/playground", headers=h,
+                    json={"model": "compat-mock", "messages": [{"role": "user", "content": "hi"}], "stream": False})
+    body = r.json()
+    assert body["usage"]["total_tokens"] > 0
+    assert "latency" in body["irmapi_timing"]
+
+    with client.stream("POST", "/api/playground", headers=h,
+                       json={"model": "compat-mock", "messages": [{"role": "user", "content": "hi"}], "stream": True}) as resp:
+        raw = "".join(resp.iter_text())
+    metas = [json.loads(l[6:]) for l in raw.splitlines()
+             if l.startswith("data: ") and "irmapi.meta" in l]
+    assert metas and metas[-1]["usage"]["total_tokens"] > 0
+    assert metas[-1]["ok"] is True
+
+
+def test_stats_reset_endpoint(mock_server_url):
+    client = _make_gateway_with_console(mock_server_url)
+    h = {"Content-Type": "application/json", "X-Console-Key": "sec-123"}
+    client.post("/api/playground", headers=h,
+                json={"model": "compat-mock", "messages": [{"role": "user", "content": "hi"}], "stream": False})
+    assert client.post("/api/stats/reset", headers=h).json()["ok"] is True
+    assert client.get("/api/status", headers=h).json()["stats"]["total"] == 0

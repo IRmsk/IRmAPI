@@ -7,27 +7,33 @@
 """
 from __future__ import annotations
 
+import json
 import logging
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import Body, FastAPI, Request
+from fastapi import Body, FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from gateway.config import Config, load_config
-from gateway.envstore import set_env_value
+from gateway.envstore import ALLOWED_KEYS, set_env_value
+from gateway.health import get_health, get_log_ring
 from gateway.limiter import ConcurrencyLimiter, RateLimiter
 from gateway.models import ChatCompletionRequest
 from gateway.response import build_error, encode_sse, finish_stream_sse
 from gateway.routing import RoutingError, resolve_provider_key
-from gateway.stats import get_stats
+from gateway.stats import estimate_tokens, get_stats
 from gateway.tokens import TokenPool, _AuthError
 from providers.registry import ProviderRegistry
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 log = logging.getLogger("irmapi")
+# 把日志同时留在内存环形缓冲里，供控制台「运行日志」页查看（不落盘）
+get_log_ring().setLevel(logging.INFO)
+logging.getLogger().addHandler(get_log_ring())
 
 # 全局单例（测试时可注入）
 _app_state: dict[str, Any] = {
@@ -89,11 +95,53 @@ def ping():
     return {"status": "ok"}
 
 
+@app.get("/favicon.ico")
+def favicon():
+    """内联 SVG 图标，避免控制台每次加载都打一个 404。"""
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+        '<rect width="32" height="32" rx="8" fill="#0f151d"/>'
+        '<text x="16" y="22" font-family="sans-serif" font-size="14" font-weight="700" '
+        'fill="#3ddc97" text-anchor="middle">IR</text></svg>'
+    )
+    return Response(content=svg, media_type="image/svg+xml")
+
+
 @app.get("/console")
 def console():
     if CONSOLE_HTML.exists():
         return FileResponse(CONSOLE_HTML)
     return JSONResponse(content={"error": "console/index.html 缺失"}, status_code=500)
+
+
+# ---------- 模型目录（控制台下拉用，带通道归属与可用状态）----------
+def _model_catalog(models: list[str], cfg: Config) -> list[dict[str, Any]]:
+    """给每个模型标出真实路由到的通道与当前可用性（含冷却状态）。
+
+    直接复用 resolve_provider_key，避免控制台显示的通道和实际路由不一致。
+    """
+    cooling = get_health().snapshot()
+    out: list[dict[str, Any]] = []
+    for m in models:
+        channel = ""
+        reason = ""
+        try:
+            channel = resolve_provider_key(m, cfg)
+        except RoutingError as e:
+            reason = str(e)
+        blocked = cooling.get(channel) if channel else None
+        if blocked:
+            reason = blocked["reason"]
+        out.append(
+            {
+                "id": m,
+                "channel": channel,
+                "available": bool(channel) and not blocked,
+                "cooldown_sec": blocked["remaining_sec"] if blocked else 0,
+                "reason": reason,
+            }
+        )
+    return out
 
 
 # ---------- 状态接口（供控制台）----------
@@ -158,17 +206,140 @@ def api_status(request: Request):
         },
     ]
     models = _get_state()["registry"].list_models()
+    cooling = get_health().snapshot()
+    for ch in channels:
+        blocked = cooling.get(ch["key"])
+        ch["cooldown_sec"] = blocked["remaining_sec"] if blocked else 0
+        ch["cooldown_reason"] = blocked["reason"] if blocked else ""
     return {
-        "app": {"name": "IRmAPI", "version": "1.3.0", "host": cfg.host, "port": cfg.port},
+        "app": {"name": "IRmAPI", "version": app.version, "host": cfg.host, "port": cfg.port},
         "channels": channels,
         "models": models,
+        "model_catalog": _model_catalog(models, cfg),
         "stats": get_stats().snapshot(),
+        "health": cooling,
+        "security": {
+            "rate_limit_rpm": cfg.rate_limit_rpm,
+            "max_concurrent": cfg.max_concurrent,
+            "allow_client_credentials": cfg.allow_client_credentials,
+            "allow_web_providers": cfg.allow_web_providers,
+            "bind_local_only": cfg.host in ("127.0.0.1", "localhost", "::1"),
+        },
         "console_key_set": bool(cfg.console_key),
     }
 
 
+@app.get("/api/logs")
+def api_logs(request: Request, limit: int = 120, level: str = ""):
+    if not _console_allowed(request):
+        return JSONResponse(status_code=401, content={"error": "控制台口令错误"})
+    return {"items": get_log_ring().snapshot(limit=min(limit, 300), level=level)}
+
+
+@app.post("/api/stats/reset")
+def api_stats_reset(request: Request):
+    if not _console_allowed(request):
+        return JSONResponse(status_code=401, content={"error": "控制台口令错误"})
+    get_stats().reset()
+    log.info("控制台重置运行指标")
+    return {"ok": True}
+
+
+@app.post("/api/health/clear")
+def api_health_clear(request: Request, payload: dict[str, Any] = Body(default={})):
+    """手动解除某通道的冷却（用户确认账号已恢复时用）。"""
+    if not _console_allowed(request):
+        return JSONResponse(status_code=401, content={"error": "控制台口令错误"})
+    key = str(payload.get("channel") or "").strip()
+    if not key:
+        return JSONResponse(status_code=400, content={"error": "缺少 channel"})
+    get_health().clear(key)
+    log.info("控制台解除通道冷却: %s", key)
+    return {"ok": True, "channel": key}
+
+
+@app.get("/api/env/keys")
+def api_env_keys(request: Request):
+    if not _console_allowed(request):
+        return JSONResponse(status_code=401, content={"error": "控制台口令错误"})
+    return {"keys": sorted(ALLOWED_KEYS)}
+
+
+@app.post("/api/test")
+async def api_test(request: Request, payload: dict[str, Any] = Body(...)):
+    """凭据连通性自检：真发一句最短的话，回可读结论，不返回任何凭据内容。"""
+    if not _console_allowed(request):
+        return JSONResponse(status_code=401, content={"error": "控制台口令错误"})
+    state = _get_state()
+    model = str(payload.get("model") or "doubao-web")
+    try:
+        provider_key = resolve_provider_key(model, state["config"])
+    except RoutingError as e:
+        return {"ok": False, "model": model, "message": str(e)}
+
+    provider = state["registry"].get(provider_key)
+    gate = state["gate"]
+    if not gate.acquire(timeout=5.0):
+        return {"ok": False, "model": model, "message": "上游并发已满，稍后再试"}
+    started = time.time()
+    try:
+        result = await run_in_threadpool(
+            provider.chat,
+            [{"role": "user", "content": "ping"}],
+            model,
+            stream=False,
+            credential_mode="server",
+            credential="",
+        )
+        text = ""
+        if isinstance(result, dict):
+            choices = result.get("choices") or [{}]
+            text = (choices[0].get("message") or {}).get("content") or ""
+        elapsed = round(time.time() - started, 2)
+        if text.strip():
+            return {"ok": True, "model": model, "latency": elapsed,
+                    "message": f"通道正常，{elapsed}s 返回内容", "sample": text[:80]}
+        return {"ok": False, "model": model, "latency": elapsed,
+                "message": "上游返回成功但没有内容，可能被风控静默拦截"}
+    except Exception as e:
+        return {"ok": False, "model": model, "latency": round(time.time() - started, 2),
+                "message": str(e)[:300]}
+    finally:
+        gate.release()
+
+
 # ---------- 调试代理（控制台 Playground，走服务端凭据）----------
 _END = object()
+
+
+def _chunk_text(chunk: str) -> str:
+    """从一条 SSE chunk 里取出增量文本，用于统计 token 与首字时间。"""
+    if not chunk.startswith("data:"):
+        return ""
+    payload = chunk[5:].strip()
+    if not payload or payload == "[DONE]":
+        return ""
+    try:
+        obj = json.loads(payload)
+    except json.JSONDecodeError:
+        return ""
+    choices = obj.get("choices") or []
+    if not choices:
+        return ""
+    return (choices[0].get("delta") or {}).get("content") or ""
+
+
+def _messages_text(messages: list[dict[str, Any]]) -> str:
+    parts: list[str] = []
+    for m in messages:
+        content = m.get("content")
+        if isinstance(content, str):
+            parts.append(content)
+        elif isinstance(content, list):
+            parts.extend(
+                str(it.get("text", "")) for it in content if isinstance(it, dict)
+            )
+    return "\n".join(p for p in parts if p)
 
 
 def _next_chunk(iterator: Any) -> Any:
@@ -229,32 +400,87 @@ async def api_playground(request: Request):
         result = await run_in_threadpool(provider.chat, messages, model, stream=stream, **kwargs)
     except Exception as e:
         gate.release()
-        log.exception("playground provider 调用失败")
+        log.error("playground 调用失败: %s", e)
         code = getattr(e, "status_code", 502)
+        get_stats().record(False, str(e), model=model, stream=stream)
         return JSONResponse(status_code=code, content=build_error(code, str(e)))
+
+    prompt_tokens = estimate_tokens(_messages_text(messages))
+    started = time.time()
 
     if stream and (hasattr(result, "__next__") or hasattr(result, "__iter__")):
         stats = get_stats()
 
         async def gen():
+            pieces: list[str] = []
+            ttft: float | None = None
+            failed = ""
             try:
                 while True:
                     chunk = await run_in_threadpool(_next_chunk, result)
                     if chunk is _END:
                         break
+                    text = _chunk_text(chunk)
+                    if text:
+                        if ttft is None:
+                            ttft = time.time() - started
+                        pieces.append(text)
                     yield chunk
-                stats.record(True)
             except Exception as e:
-                stats.record(False, str(e))
+                failed = str(e)
                 yield encode_sse(build_error(500, f"流式输出中断: {e}"))
-                yield finish_stream_sse()
             finally:
+                answer = "".join(pieces)
+                completion_tokens = estimate_tokens(answer)
+                elapsed = time.time() - started
+                stats.record(
+                    not failed and bool(answer),
+                    failed or ("" if answer else "上游未返回任何文本"),
+                    model=model, latency=elapsed, ttft=ttft,
+                    prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
+                    stream=True,
+                )
+                # 末尾补一条 meta，供控制台显示用量与耗时（OpenAI 客户端会忽略未知字段）
+                yield encode_sse({
+                    "object": "irmapi.meta",
+                    "usage": {
+                        "prompt_tokens": prompt_tokens,
+                        "completion_tokens": completion_tokens,
+                        "total_tokens": prompt_tokens + completion_tokens,
+                    },
+                    "timing": {
+                        "latency": round(elapsed, 3),
+                        "ttft": round(ttft, 3) if ttft is not None else None,
+                    },
+                    "ok": not failed and bool(answer),
+                })
+                yield finish_stream_sse()
                 gate.release()
 
         return StreamingResponse(gen(), media_type="text/event-stream")
+
     gate.release()
     if stream:
         return JSONResponse(status_code=500, content=build_error(500, "流式上游未返回流"))
+
+    answer = ""
+    if isinstance(result, dict):
+        choices = result.get("choices") or [{}]
+        answer = (choices[0].get("message") or {}).get("content") or ""
+        completion_tokens = estimate_tokens(answer)
+        result["usage"] = {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": prompt_tokens + completion_tokens,
+        }
+        result["irmapi_timing"] = {"latency": round(time.time() - started, 3)}
+    else:
+        completion_tokens = 0
+    get_stats().record(
+        bool(answer), "" if answer else "上游未返回任何文本",
+        model=model, latency=time.time() - started,
+        prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
+    )
     return JSONResponse(content=result)
 
 
@@ -373,21 +599,39 @@ def chat_completions(req: ChatCompletionRequest, request: Request):
         get_stats().record(False, str(e))
         return JSONResponse(status_code=code, content=build_error(code, str(e)))
 
-    # 6. 返回
+    # 6. 返回（同时记账：token 估算、总耗时、首字时间）
+    prompt_tokens = estimate_tokens(_messages_text(messages))
+    started = time.time()
+    stats = get_stats()
+
     if req.stream:
         if hasattr(result, "__next__") or hasattr(result, "__iter__"):
-            stats = get_stats()
 
             def gen():
+                pieces: list[str] = []
+                ttft: float | None = None
+                failed = ""
                 try:
                     for chunk in result:
+                        text = _chunk_text(chunk)
+                        if text:
+                            if ttft is None:
+                                ttft = time.time() - started
+                            pieces.append(text)
                         yield chunk
-                    stats.record(True)
                 except Exception as e:
-                    stats.record(False, str(e))
+                    failed = str(e)
                     yield encode_sse(build_error(500, f"流式输出中断: {e}"))
                     yield finish_stream_sse()
                 finally:
+                    completion_tokens = estimate_tokens("".join(pieces))
+                    stats.record(
+                        not failed and bool(pieces),
+                        failed or ("" if pieces else "上游未返回任何文本"),
+                        model=req.model, latency=time.time() - started, ttft=ttft,
+                        prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
+                        stream=True,
+                    )
                     gate.release()
 
             return StreamingResponse(gen(), media_type="text/event-stream")
@@ -395,7 +639,23 @@ def chat_completions(req: ChatCompletionRequest, request: Request):
         return JSONResponse(status_code=500, content=build_error(500, "流式上游未返回流"))
 
     gate.release()
-    get_stats().record(True)
+    answer = ""
+    if isinstance(result, dict):
+        choices = result.get("choices") or [{}]
+        answer = (choices[0].get("message") or {}).get("content") or ""
+        completion_tokens = estimate_tokens(answer)
+        result.setdefault("usage", {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": prompt_tokens + completion_tokens,
+        })
+    else:
+        completion_tokens = 0
+    stats.record(
+        bool(answer), "" if answer else "上游未返回任何文本",
+        model=req.model, latency=time.time() - started,
+        prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
+    )
     return JSONResponse(content=result)
 
 
