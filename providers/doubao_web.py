@@ -446,6 +446,12 @@ class DoubaoWebProvider(BaseProvider):
                         if delta:
                             text_len += len(delta)
                             yield build_content_chunk(chunk_id, "doubao-web", delta)
+                    elif et is not None:
+                        # 协议改版：未知事件里也可能带着文本，先兜一层
+                        delta = self._extract_delta(event)
+                        if delta and not delta.startswith("{"):
+                            text_len += len(delta)
+                            yield build_content_chunk(chunk_id, "doubao-web", delta)
                     elif et in (2003, "2003"):
                         if not text_done:
                             text_done = True
@@ -463,6 +469,11 @@ class DoubaoWebProvider(BaseProvider):
             )
             for et, sample in samples.items():
                 log.warning("未识别事件 event_type=%s 的内容样本: %s", et, sample)
+            detail = " | ".join(s[:280] for s in samples.values()) or buffer[:280]
+            raise ProviderError(
+                f"豆包返回 200 但没有文本内容。事件类型={seen_types}；原始事件={detail}",
+                502,
+            )
 
         if not text_done:
             yield build_stop_chunk(chunk_id, "doubao-web")

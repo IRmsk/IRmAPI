@@ -640,6 +640,12 @@ async function autoSend(userText){
             const d=line.slice(6);
             if(d==='[DONE]')continue;
             try{const j=JSON.parse(d);
+              if(j.error){
+                out.div.className='msg err';
+                out.div.querySelector('.who').textContent='错误';
+                out.append('['+(j.error.type||'error')+'] '+(j.error.message||JSON.stringify(j.error)));
+                continue;
+              }
               const c=(j.choices?.[0]?.delta?.content)||'';
               if(c){out.append(c);full+=c;}
             }catch(_){}
